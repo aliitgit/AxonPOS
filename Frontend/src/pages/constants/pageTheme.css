@@ -1,0 +1,121 @@
+@theme inline {
+  --text-page-caption: calc(var(--app-font-size) * 10 / 14);
+  --text-page-label: calc(var(--app-font-size) * 11 / 14);
+  --color-page-background: var(--page-background);
+  --color-page-panel: var(--page-panel);
+  --color-page-subtle: var(--page-subtle);
+  --color-page-hover: var(--page-hover);
+  --color-page-border: var(--page-border);
+  --color-page-text: var(--page-text);
+  --color-page-secondary: var(--page-secondary);
+  --color-page-muted: var(--page-muted);
+  --color-page-accent: var(--theme-color);
+  --color-page-on-accent: var(--theme-on-color);
+  --color-page-accent-hover: var(--theme-color-hover);
+  --color-page-accent-soft: var(--theme-color-soft);
+  --color-page-accent-text: var(--theme-color-text);
+  --color-page-info: var(--page-info);
+  --color-page-info-soft: var(--page-info-soft);
+  --color-page-sky: var(--page-sky);
+  --color-page-sky-soft: var(--page-sky-soft);
+  --color-page-warning: var(--page-warning);
+  --color-page-warning-soft: var(--page-warning-soft);
+  --color-page-danger: var(--page-danger);
+  --color-page-danger-soft: var(--page-danger-soft);
+  --color-page-danger-action: var(--page-danger-action);
+  --color-page-on-danger: var(--page-on-danger);
+  --color-page-success: var(--page-success);
+  --color-page-success-soft: var(--page-success-soft);
+}
+
+.themed-surface {
+  color-scheme: light;
+  --page-background: #f8f9fa;
+  --page-panel: #fff;
+  --page-subtle: #f1f5f9;
+  --page-hover: #e8eef5;
+  --page-border: #dbe3ed;
+  --page-text: #0f172a;
+  --page-secondary: #334155;
+  --page-muted: #475569;
+  --page-info: #4338ca;
+  --page-info-soft: #eef2ff;
+  --page-sky: #075985;
+  --page-sky-soft: #e0f2fe;
+  --page-warning: #92400e;
+  --page-warning-soft: #fffbeb;
+  --page-danger: #9f1239;
+  --page-danger-soft: #fff1f2;
+  --page-danger-action: #be123c;
+  --page-on-danger: #fff;
+  --page-success: #047857;
+  --page-success-soft: #ecfdf5;
+}
+
+@media screen {
+  .themed-surface[data-theme='dark'] {
+    color-scheme: dark;
+    --page-background: #0b101d;
+    --page-panel: #121a2b;
+    --page-subtle: #172033;
+    --page-hover: #243149;
+    --page-border: #354158;
+    --page-text: #f8fafc;
+    --page-secondary: #cbd5e1;
+    --page-muted: #a8b5c8;
+    --page-info: #c7d2fe;
+    --page-info-soft: #23264b;
+    --page-sky: #bae6fd;
+    --page-sky-soft: #162d43;
+    --page-warning: #fcd34d;
+    --page-warning-soft: #392b1b;
+    --page-danger: #fda4af;
+    --page-danger-soft: #381e30;
+    --page-danger-action: #fda4af;
+    --page-on-danger: #441124;
+    --page-success: #6ee7b7;
+    --page-success-soft: #17372f;
+  }
+}
+
+.themed-page.themed-surface .react-datepicker {
+  background: var(--page-panel);
+  border-color: var(--page-border) !important;
+  color: var(--page-text);
+  font-size: var(--text-xs);
+}
+
+.themed-page.themed-surface .react-datepicker__header {
+  background: var(--page-subtle) !important;
+  border-bottom-color: var(--page-border) !important;
+}
+
+.themed-page.themed-surface .react-datepicker__current-month,
+.themed-page.themed-surface .react-datepicker__day-name,
+.themed-page.themed-surface .react-datepicker__day {
+  color: var(--page-text);
+  font-size: var(--text-xs);
+}
+
+.themed-page.themed-surface .react-datepicker__day--outside-month,
+.themed-page.themed-surface .react-datepicker__day--disabled {
+  color: var(--page-muted);
+}
+
+.themed-page.themed-surface .react-datepicker__day:hover:not([aria-disabled='true']) {
+  background: var(--page-hover);
+}
+
+.themed-page.themed-surface .react-datepicker__day--selected,
+.themed-page.themed-surface .react-datepicker__day--in-range,
+.themed-page.themed-surface .react-datepicker__day--keyboard-selected {
+  background: var(--theme-color) !important;
+  color: var(--theme-on-color) !important;
+}
+
+.themed-page.themed-surface .react-datepicker-popper[data-placement] .react-datepicker__triangle {
+  fill: var(--page-subtle);
+  color: var(--page-subtle);
+  stroke: var(--page-border);
+}
+

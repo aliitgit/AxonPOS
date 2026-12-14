@@ -1,0 +1,28 @@
+# Google Drive temporary files
+.tmp.driveupload/
+*.tmp
+
+# Dependencies
+node_modules/
+Frontend/node_modules/
+Backend/vendor/
+
+# Build & release artifacts
+Frontend/dist/
+Frontend/release/
+release/
+dist/
+*.exe
+*.blockmap
+*.nsis.7z
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+
+# Logs & OS files
+*.log
+npm-debug.log*
+Thumbs.db
+Desktop.ini

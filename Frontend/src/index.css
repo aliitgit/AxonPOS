@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&display=swap');
+@import './pages/constants/pageTheme.css';
+/* تطبيق الخط العربي على كل عناصر التطبيق */
+* {
+  font-family: var(--page-font-family, 'Cairo', sans-serif) !important;
+}
+
+.themed-page {
+  --page-font-family: var(--app-font-family);
+  --theme-color-text: color-mix(in srgb, var(--theme-color) 40%, var(--page-text, #0f172a));
+  --text-xs: calc(var(--app-font-size) * 12 / 14);
+  --text-sm: var(--app-font-size);
+  --text-base: calc(var(--app-font-size) * 16 / 14);
+  --text-lg: calc(var(--app-font-size) * 18 / 14);
+  --text-xl: calc(var(--app-font-size) * 20 / 14);
+  --text-2xl: calc(var(--app-font-size) * 24 / 14);
+  font-size: var(--app-font-size);
+}
+
+.react-datepicker-popper {
+  z-index: 60 !important;
+}
+.react-datepicker {
+  font-family: inherit !important;
+  border-radius: 16px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.12) !important;
+  overflow: hidden;
+}
+.react-datepicker__header {
+  background-color: #f8fafc !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+.react-datepicker__day--selected,
+.react-datepicker__day--in-range,
+.react-datepicker__day--keyboard-selected {
+  background-color: #0d9488 !important;
+  color: #ffffff !important;
+  border-radius: 8px !important;
+}
+.react-datepicker__close-icon::after {
+  background-color: #94a3b8 !important;
+  font-size: 12px !important;
+}
