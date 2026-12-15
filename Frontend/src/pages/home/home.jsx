@@ -523,7 +523,7 @@ export default function Home() {
             <div className="themed-page min-h-full bg-page-background text-page-text">
               <div className="mb-8">
                 <h1 className="text-2xl font-bold">
-                  تحديث صباح الخير، {userName}.
+                مرحباً {userName}.
                 </h1>
                 <p className="mt-1 text-sm text-page-muted">
                   اختر قسم من القائمة الجانبية أو الاختصارات للبدء بالعمل.
