@@ -22,7 +22,7 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
 
   const [openMenus, setOpenMenus] = useState({});
   const [brand, setBrand] = useState({ name: '', logo: '' });
-  const [health, setHealth] = useState({ status: 'checking', latency: null });
+  const [health, setHealth] = useState({ status: 'checking', latency: null, backendVersion: '' });
 
   // 🪄 هذا الـ useEffect يغلق القائمة تلقائياً إذا انتقل المستخدم لتبويب خارج قسم "المواد"
   useEffect(() => {
@@ -43,7 +43,7 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
     const check = async () => {
       if (document.hidden) return; // لا داعي للفحص والنافذة مخفية
       if (navigator.onLine === false) {
-        if (!cancelled) setHealth({ status: 'down', latency: null });
+        if (!cancelled) setHealth((prev) => ({ ...prev, status: 'down', latency: null }));
         return;
       }
       const t0 = performance.now();
@@ -52,16 +52,17 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
         const res = raw?.data && !Array.isArray(raw.data) ? raw.data : raw;
         if (cancelled) return;
         if (res?.success === false || res?.db === false) {
-          setHealth({ status: 'down', latency: null });
+          setHealth((prev) => ({ ...prev, status: 'down', latency: null }));
           return;
         }
         const latency = Math.round(performance.now() - t0);
-        setHealth({ status: latency > SLOW_MS ? 'slow' : 'ok', latency });
+        const backendVersion = res?.backend_version || res?.version || '';
+        setHealth({ status: latency > SLOW_MS ? 'slow' : 'ok', latency, backendVersion });
         if (res?.project_name) {
           setBrand((prev) => ({ ...prev, name: res.project_name }));
         }
       } catch {
-        if (!cancelled) setHealth({ status: 'down', latency: null });
+        if (!cancelled) setHealth((prev) => ({ ...prev, status: 'down', latency: null }));
       }
     };
 
@@ -102,10 +103,19 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
   const projectName = brand.name || DEFAULT_NAME;
   const projectInitial = Array.from(projectName.trim())[0] || 'P';
   const statusMeta = STATUS_META[health.status] || STATUS_META.checking;
-  const statusTitle =
+  const formattedVersion = health.backendVersion
+    ? health.backendVersion.startsWith('v')
+      ? health.backendVersion
+      : `v${health.backendVersion}`
+    : '';
+  const statusTitle = [
     health.status === 'ok' || health.status === 'slow'
       ? `${statusMeta.text} (${health.latency}ms)`
-      : statusMeta.text;
+      : statusMeta.text,
+    formattedVersion ? `Backend ${formattedVersion}` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
 
   return (
     <aside
@@ -249,9 +259,16 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
               ></span>
               <span className="truncate">{statusMeta.text}</span>
             </span>
-            {health.latency !== null && health.status !== 'down' && (
-              <span className={`font-mono shrink-0 ${theme.accentText}`}>{health.latency}ms</span>
-            )}
+            <span className="flex items-center gap-1.5 font-mono shrink-0">
+              {formattedVersion && (
+                <span className={`${theme.textSecondary} opacity-80`} title={`Backend ${formattedVersion}`}>
+                  {formattedVersion}
+                </span>
+              )}
+              {health.latency !== null && health.status !== 'down' && (
+                <span className={`${theme.accentText}`}>{health.latency}ms</span>
+              )}
+            </span>
           </>
         ) : (
           <span
