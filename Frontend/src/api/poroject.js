@@ -1,5 +1,7 @@
-// استبدل هذا السطر في ملف poroject.js
-export const API_BASE_URL = 'http://localhost:8080'; // ضع عنوان الـ IP الحقيقي لجهاز السيرفر الخاص بك
+export function getApiBaseUrl() {
+  if (import.meta.env.DEV || !window.require) return 'http://localhost:8080';
+  return window.require('electron').ipcRenderer.invoke('backend-url');
+}
 
 export const API_ROUTES = {
   login: '/api/login',

@@ -1,4 +1,4 @@
-import { API_BASE_URL } from './poroject';
+import { getApiBaseUrl } from './poroject';
 import { getToken, clearStoredUser } from './session';
 
 // حدث يُطلق عند انتهاء الجلسة (401) ليعرف التطبيق أنه يجب العودة لشاشة الدخول
@@ -29,7 +29,9 @@ export async function apiRequest(path, { method = 'GET', body, headers = {} } = 
   const token = getToken();
 
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    const apiBaseUrl = await getApiBaseUrl();
+    if (!apiBaseUrl) throw new Error('Axon POS backend is unavailable');
+    response = await fetch(`${apiBaseUrl}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',

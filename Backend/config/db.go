@@ -1,32 +1,19 @@
 package config
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/joho/godotenv"
 	_ "github.com/microsoft/go-mssqldb"
 )
 
 var DB *sql.DB
 
-func InitDB() *sql.DB {
-	// تحديد مسار المجلد الذي يحتوي على ملف التشغيل (exe) لضمان إيجاد .env دائماً
-	exePath, err := os.Executable()
-	if err == nil {
-		envPath := filepath.Join(filepath.Dir(exePath), ".env")
-		if err := godotenv.Load(envPath); err != nil {
-			// محاولة ثانية من المسار الحالي (مفيدة أثناء التطوير بـ go run)
-			if err := godotenv.Load(); err != nil {
-				log.Println("⚠️ لم يتم العثور على ملف .env، سيتم استخدام متغيرات البيئة الأساسية")
-			}
-		}
-	}
-
+func InitDB(ctx context.Context) (*sql.DB, error) {
 	server := getEnv("DB_SERVER", "localhost")
 	port := getEnv("DB_PORT", "") // يفضل تركه فارغاً افتراضياً لدعم SQLEXPRESS
 	user := getEnv("DB_USER", "sa")
@@ -50,7 +37,7 @@ func InitDB() *sql.DB {
 
 	db, err := sql.Open("sqlserver", connString)
 	if err != nil {
-		log.Fatalf("❌ فشل إعداد قاعدة البيانات: %v", err)
+		return nil, fmt.Errorf("configure SQL Server: %w", err)
 	}
 
 	// ضبط إعدادات إدارة الاتصالات للاستقرار على المدى الطويل
@@ -58,13 +45,16 @@ func InitDB() *sql.DB {
 	db.SetMaxIdleConns(10)
 	db.SetConnMaxLifetime(5 * time.Minute)
 
-	if err = db.Ping(); err != nil {
-		log.Fatalf("❌ فشل الاتصال بقاعدة البيانات: %v", err)
+	pingCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err = db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("connect to SQL Server: %w", err)
 	}
 
-	fmt.Println("✅ تم الاتصال بقاعدة البيانات بنجاح")
+	log.Print("Connected to SQL Server")
 	DB = db
-	return db
+	return db, nil
 }
 
 func getEnv(key, fallback string) string {
