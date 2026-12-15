@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/joho/godotenv"
 	_ "github.com/microsoft/go-mssqldb"
@@ -13,25 +15,37 @@ import (
 var DB *sql.DB
 
 func InitDB() *sql.DB {
-	err := godotenv.Load()
-	if err != nil {
-		log.Println("⚠️ لم يتم العثور على ملف .env، سيتم استخدام متغيرات البيئة الأساسية")
+	// تحديد مسار المجلد الذي يحتوي على ملف التشغيل (exe) لضمان إيجاد .env دائماً
+	exePath, err := os.Executable()
+	if err == nil {
+		envPath := filepath.Join(filepath.Dir(exePath), ".env")
+		if err := godotenv.Load(envPath); err != nil {
+			// محاولة ثانية من المسار الحالي (مفيدة أثناء التطوير بـ go run)
+			if err := godotenv.Load(); err != nil {
+				log.Println("⚠️ لم يتم العثور على ملف .env، سيتم استخدام متغيرات البيئة الأساسية")
+			}
+		}
 	}
 
 	server := getEnv("DB_SERVER", "localhost")
-	port := getEnv("DB_PORT", "1433")
+	port := getEnv("DB_PORT", "") // يفضل تركه فارغاً افتراضياً لدعم SQLEXPRESS
 	user := getEnv("DB_USER", "sa")
 	password := getEnv("DB_PASSWORD", "")
 	database := getEnv("DB_NAME", "CasherDB")
 
+	// بناء جزء السيرفر والبورت بمرونة
+	serverPart := fmt.Sprintf("server=%s;", server)
+	if port != "" {
+		serverPart += fmt.Sprintf("port=%s;", port)
+	}
+
 	var connString string
-	// إذا كانت كلمة المرور فارغة، نجرب الاتصال الموثوق أو بدون باسورد صريح
 	if password == "" {
-		connString = fmt.Sprintf("server=%s;port=%s;database=%s;trusted_connection=yes;encrypt=disable",
-			server, port, database)
+		connString = fmt.Sprintf("%sdatabase=%s;trusted_connection=yes;encrypt=disable;connection timeout=15",
+			serverPart, database)
 	} else {
-		connString = fmt.Sprintf("server=%s;port=%s;user id=%s;password=%s;database=%s;encrypt=disable",
-			server, port, user, password, database)
+		connString = fmt.Sprintf("%suser id=%s;password=%s;database=%s;encrypt=disable;connection timeout=15",
+			serverPart, user, password, database)
 	}
 
 	db, err := sql.Open("sqlserver", connString)
@@ -39,8 +53,12 @@ func InitDB() *sql.DB {
 		log.Fatalf("❌ فشل إعداد قاعدة البيانات: %v", err)
 	}
 
-	err = db.Ping()
-	if err != nil {
+	// ضبط إعدادات إدارة الاتصالات للاستقرار على المدى الطويل
+	db.SetMaxOpenConns(25)
+	db.SetMaxIdleConns(10)
+	db.SetConnMaxLifetime(5 * time.Minute)
+
+	if err = db.Ping(); err != nil {
 		log.Fatalf("❌ فشل الاتصال بقاعدة البيانات: %v", err)
 	}
 

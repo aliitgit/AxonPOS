@@ -1,7 +1,7 @@
 {
   "name": "AxonPOS",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "main": "main.cjs",
   "scripts": {
@@ -11,26 +11,45 @@
     "preview": "vite preview",
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
     "electron:build": "npm run build && electron-builder",
-    "electron:publish": "npm run build && electron-builder --publish always"
+  "electron:publish": "npm run build:backend && npm run build && electron-builder --win --publish always",
+      "build:backend": "cd ../Backend && go build -ldflags=\"-s -w\" -o dist/axon-backend.exe ."
+
   },
   "build": {
-    "appId": "com.axon.pos",
-    "productName": "Axon POS",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "main.cjs",
-      "dist/**/*"
-    ],
-    "publish": [
+  "appId": "com.axon.pos",
+  "productName": "Axon POS",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "main.cjs",
+    "dist/**/*"
+  ],
+ "extraResources": [
+    {
+      "from": "backend-bin",
+      "to": "backend-bin",
+      "filter": ["**/*"]
+    }
+  ],
+  "win": {
+    "target": [
       {
-        "provider": "github",
-        "owner": "aliitgit",
-        "repo": "AxonPOS"
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
       }
     ]
   },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "aliitgit",
+      "repo": "AxonPOS"
+    }
+  ]
+},
   "dependencies": {
     "@tailwindcss/postcss": "^4.3.3",
     "date-fns": "^4.4.0",
