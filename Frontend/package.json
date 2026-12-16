@@ -1,7 +1,7 @@
 {
   "name": "AxonPOS",
   "private": true,
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "module",
   "main": "main.cjs",
   "scripts": {
@@ -12,7 +12,7 @@
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
     "build:backend": "cd ../Backend && set \"GOOS=windows\" && set \"GOARCH=amd64\" && go build -ldflags=\"-s -w -X casher/handlers.BackendVersion=%npm_package_version%\" -o ../Frontend/backend-bin/axon-backend.exe .",
     "electron:build": "npm run build:backend && npm run build && electron-builder --win --publish never",
-    "electron:publish": "electron-builder --publish always"
+    "electron:publish": "npm run build:backend && npm run build && electron-builder --win --publish always"
   },
   "build": {
     "appId": "com.axon.pos",
@@ -23,6 +23,7 @@
     },
     "files": [
       "main.cjs",
+      "updater.cjs",
       "dist/**/*"
     ],
     "extraResources": [

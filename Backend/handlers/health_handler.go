@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+var BackendVersion = "dev"
+
 // HealthHandler: GET /api/health
 // يفحص الاتصال بقاعدة البيانات فعلياً (Ping + استعلام بسيط) ويرجع زمن الاستجابة واسم المشروع.
 func HealthHandler(db *sql.DB) http.HandlerFunc {
@@ -25,9 +27,10 @@ func HealthHandler(db *sql.DB) http.HandlerFunc {
 		start := time.Now()
 		if err := db.PingContext(ctx); err != nil {
 			writeSettingsJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
-				"success": false,
-				"db":      false,
-				"message": "تعذر الاتصال بقاعدة البيانات.",
+				"success":         false,
+				"db":              false,
+				"message":         "تعذر الاتصال بقاعدة البيانات.",
+				"backend_version": BackendVersion,
 			})
 			return
 		}
@@ -39,10 +42,11 @@ func HealthHandler(db *sql.DB) http.HandlerFunc {
 		).Scan(&projectName)
 
 		writeSettingsJSON(w, http.StatusOK, map[string]interface{}{
-			"success":      true,
-			"db":           true,
-			"latency_ms":   time.Since(start).Milliseconds(),
-			"project_name": projectName,
+			"success":         true,
+			"db":              true,
+			"latency_ms":      time.Since(start).Milliseconds(),
+			"project_name":    projectName,
+			"backend_version": BackendVersion,
 		})
 	}
 }

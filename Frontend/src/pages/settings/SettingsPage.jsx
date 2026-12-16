@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
+import VersionPanel from './VersionPanel';
 import {
   Settings,
   Save,
@@ -21,6 +22,7 @@ import {
   Printer,
   Database,
   Palette,
+  Info,
 } from 'lucide-react';
 
 import {
@@ -107,6 +109,13 @@ const TABS = [
     desc: 'المسار والجدولة والتنبيه',
     icon: HardDrive,
     fields: ['backup_path', 'backup_settings'],
+  },
+  {
+    id: 'version',
+    label: 'حول النظام والإصدار',
+    desc: 'حالة الخدمة والتحديثات',
+    icon: Info,
+    fields: [],
   },
 ];
 
@@ -1153,6 +1162,7 @@ export default function SettingsPage() {
     branding: renderBranding,
     appearance: renderAppearance,
     backup: renderBackup,
+    version: () => <VersionPanel />,
   };
 
   /* ───────────────────────────── العرض ───────────────────────────── */

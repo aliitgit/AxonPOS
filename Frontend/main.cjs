@@ -1,25 +1,23 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, autoUpdater: electronUpdater } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
 const { createWriteStream, mkdirSync } = require('node:fs');
 const { createInterface } = require('node:readline');
 const path = require('path');
+const { createUpdater } = require('./updater.cjs');
 
 const isDev = !app.isPackaged;
 let backend;
 let backendReady;
 let backendUrl;
 let quitting = false;
-let installingUpdate = false;
-
-autoUpdater.autoDownload = true;
-autoUpdater.autoInstallOnAppQuit = true;
+let updates;
 
 function startBackend() {
   const dataDir = path.join(app.getPath('appData'), 'Axon POS', 'backend');
-  const logPath = path.join(dataDir, 'backend.log');
+  const logPath = path.join(app.getPath('userData'), 'backend', 'backend.log');
   try {
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(path.dirname(logPath), { recursive: true });
     const resourceDir = path.join(process.resourcesPath, 'backend-bin');
     const child = spawn(path.join(resourceDir, 'axon-backend.exe'), [
       '--electron', '--env-file', path.join(dataDir, '.env'),
@@ -73,46 +71,39 @@ function stopBackend() {
 }
 
 function setupAutoUpdater(mainWindow) {
-  if (isDev) return;
-
-  autoUpdater.on('update-available', (info) => {
-    console.log('تحديث جديد متوفر:', info.version);
+  updates = createUpdater({
+    app,
+    updater: autoUpdater,
+    publish: (state) => {
+      if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('updates:state', state);
+      }
+    },
+    stopBackend,
+    startBackend,
+    isQuitting: () => quitting,
   });
 
-  autoUpdater.on('download-progress', (progress) => {
-    console.log(`جاري تحميل التحديث: ${Math.round(progress.percent)}%`);
+  const handlers = {
+    snapshot: updates.snapshot,
+    check: () => { void updates.check('manual'); },
+    install: () => { void updates.install(); },
+    log: updates.readLog,
+  };
+  for (const [action, handler] of Object.entries(handlers)) {
+    ipcMain.handle(`updates:${action}`, (event) => {
+      if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+          !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+        throw new Error('Update command is only available in the main window');
+      }
+      return handler();
+    });
+  }
+  electronUpdater.on('before-quit-for-update', updates.allowInstallerQuit);
+  mainWindow.on('close', (event) => {
+    if (updates.blocksQuit()) event.preventDefault();
   });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    dialog
-      .showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'تحديث جديد لـ Axon POS',
-        message: `تم تحميل الإصدار ${info.version} بنجاح. هل تريد إعادة تشغيل التطبيق لتثبيته الآن؟`,
-        buttons: ['تحديث وإعادة التشغيل', 'لاحقاً'],
-      })
-      .then(async (result) => {
-        if (result.response === 0 && !quitting) {
-          installingUpdate = true;
-          await stopBackend();
-          if (quitting) return;
-          autoUpdater.quitAndInstall();
-        }
-      })
-      .catch((error) => {
-        console.error('Update prompt:', error);
-      });
-  });
-
-  autoUpdater.on('error', (err) => {
-    console.error('خطأ في التحديث التلقائي:', err);
-    if (installingUpdate && !quitting && !backend) {
-      installingUpdate = false;
-      startBackend();
-    }
-  });
-
-  autoUpdater.checkForUpdates().catch(() => {}); // The updater also emits 'error'.
+  updates.start();
 }
 
 function createWindow() {
@@ -168,7 +159,12 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on('before-quit', (event) => {
+  if (updates?.blocksQuit()) {
+    event.preventDefault();
+    return;
+  }
   quitting = true;
+  updates?.stop();
   if (!backend) return;
   event.preventDefault();
   stopBackend().then(() => app.quit());
