@@ -464,7 +464,8 @@ return (
                        <td className="px-5 py-4">
   <div className="flex items-center justify-center gap-2">
     {/* زر إدارة الصلاحيات */}
-<button
+{hasPermission('MANAGE_USER_PERMISSIONS') && (
+  <button
     type="button"
     onClick={() => handleOpenPermissions(user)}
     title="إدارة الصلاحيات"
@@ -472,6 +473,7 @@ return (
   >
     <ShieldCheck className="h-4 w-4" />
   </button>
+)}
 
     {/* زر التعديل */}
 {/* زر التعديل - يظهر فقط لمن يمتلك صلاحية EDIT_USERS */}
@@ -487,7 +489,7 @@ return (
     )}
 
     {/* زر الحذف */}
-    {hasPermission('MANAGE_REPO') && (
+    {hasPermission('DELETE_USERS') && (
     <button
       type="button"
       onClick={() => handleDelete(user.id)}

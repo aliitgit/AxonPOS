@@ -1,6 +1,18 @@
 import React, { useState } from 'react';
+import { version } from '../../../package.json';
 import { login } from '../../api/authService';
-import { Lock, User, Loader2, ShieldCheck, Eye, EyeOff, ArrowLeft, Package, ShoppingCart, BarChart3 } from 'lucide-react';
+import {
+  Lock,
+  User,
+  Loader2,
+  Eye,
+  EyeOff,
+  ArrowLeft,
+  ShieldCheck,
+  LayoutDashboard,
+  Package,
+  ReceiptText,
+} from 'lucide-react';
 
 export default function Login({ onLoginSuccess }) {
   const [username, setUsername] = useState('');
@@ -15,7 +27,6 @@ export default function Login({ onLoginSuccess }) {
     setLoading(true);
 
     try {
-      // authService يحفظ التوكن والمستخدم تلقائياً ويرجع بيانات المستخدم
       const user = await login(username, password);
 
       if (onLoginSuccess) {
@@ -29,59 +40,191 @@ export default function Login({ onLoginSuccess }) {
   };
 
   return (
-    <main dir="rtl" className="min-h-screen bg-[#F4F3EE] text-[#26332E] font-sans lg:grid lg:grid-cols-[1fr_0.92fr]">
-      <section className="flex min-h-screen flex-col px-6 py-8 sm:px-12 lg:px-16">
-        <div className="flex items-center gap-3">
-          <span className="grid h-11 w-11 place-items-center rounded-xl bg-[#183D32] text-white"><ShieldCheck className="h-6 w-6" /></span>
-          <div><p className="font-bold text-lg">نظام الكشير الموحد</p><p className="text-xs tracking-widest text-[#68766D]" dir="ltr">ERP / WORKSPACE</p></div>
-        </div>
-        <div className="flex flex-1 items-center justify-center py-12">
-          <div className="w-full max-w-[420px]">
-            <p className="mb-4 text-sm font-semibold text-[#567363]">مساحة العمل</p>
-            <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">أهلاً بعودتك.</h1>
-            <p className="mt-4 text-sm leading-7 text-[#68766D]">سجّل الدخول إلى حسابك لمتابعة إدارة أعمالك.</p>
-            {error && <div role="alert" className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
-            <form onSubmit={handleSubmit} className="mt-9 space-y-6" aria-busy={loading}>
-              <div>
-                <label htmlFor="login-user" className="mb-2 block text-sm font-semibold">اسم المستخدم</label>
-                <div className="relative">
-                  <User className="pointer-events-none absolute right-4 top-4 h-5 w-5 text-[#829087]" />
-                  <input id="login-user" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="أدخل اسم المستخدم" className="h-14 w-full rounded-xl border border-[#D9DDD5] bg-white pr-12 pl-4 text-sm outline-none transition focus:border-[#183D32] focus:ring-2 focus:ring-[#183D32]/15" />
+    <main
+      dir="rtl"
+      className="min-h-screen bg-slate-100 text-slate-800 font-sans px-4 py-6 md:px-6 lg:px-8"
+    >
+      <div className="mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl items-center justify-center">
+        <section className="grid w-full overflow-hidden rounded-[30px] border border-slate-200 bg-white shadow-[0_25px_80px_rgba(15,23,42,0.10)] lg:grid-cols-[1.02fr_0.98fr]">
+          
+          {/* Right side / Branding */}
+          <aside className="relative hidden lg:flex flex-col justify-between overflow-hidden bg-[#163B63] p-10 text-white">
+            <div className="absolute inset-0 opacity-20">
+              <div className="absolute -top-16 -left-16 h-56 w-56 rounded-full border border-white/20" />
+              <div className="absolute top-20 left-20 h-72 w-72 rounded-full border border-white/10" />
+              <div className="absolute bottom-10 right-10 h-40 w-40 rounded-full border border-white/10" />
+            </div>
+
+            <div className="relative">
+              <div className="mb-8 flex items-center gap-3">
+                <div className="grid h-14 w-14 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/10 backdrop-blur-sm">
+                  <ShieldCheck className="h-7 w-7 text-white" strokeWidth={1.8} />
+                </div>
+                <div>
+                  <h1 className="text-2xl font-extrabold tracking-tight" dir="ltr">
+                    AxonPOS
+                  </h1>
+                  <p className="mt-1 text-xs tracking-[0.25em] text-blue-100/80" dir="ltr">
+                    SMART POS SYSTEM
+                  </p>
                 </div>
               </div>
-              <div>
-                <label htmlFor="login-password" className="mb-2 block text-sm font-semibold">كلمة المرور</label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute right-4 top-4 h-5 w-5 text-[#829087]" />
-                  <input id="login-password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="أدخل كلمة المرور" className="h-14 w-full rounded-xl border border-[#D9DDD5] bg-white px-12 text-sm outline-none transition focus:border-[#183D32] focus:ring-2 focus:ring-[#183D32]/15" />
-                  <button type="button" aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} aria-pressed={showPassword} onClick={() => setShowPassword(v => !v)} className="absolute left-2 top-2 grid h-10 w-10 place-items-center rounded-lg text-[#68766D] hover:bg-[#F4F3EE] focus-visible:ring-2 focus-visible:ring-[#183D32]">{showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}</button>
+
+              <h2 className="text-4xl font-bold leading-[1.5]">
+                إدارة متجرك من مكان واحد
+              </h2>
+
+              <div className="mt-10 grid gap-3">
+                {[
+                  { icon: LayoutDashboard, label: 'لوحة تحكم مبسطة' },
+                  { icon: Package, label: 'إدارة المواد والمخزون' },
+                  { icon: ReceiptText, label: 'فواتير ومبيعات يومية' },
+                ].map(({ icon: Icon, label }) => (
+                  <div
+                    key={label}
+                    className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 backdrop-blur-sm"
+                  >
+                    <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/10">
+                      <Icon className="h-5 w-5 text-blue-50" />
+                    </div>
+                    <span className="text-sm font-medium text-blue-50">{label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="relative flex items-center justify-between border-t border-white/10 pt-5 text-xs text-blue-100/80">
+              <span dir="ltr">AxonPOS</span>
+              <span dir="ltr">Version {version}</span>
+            </div>
+          </aside>
+
+          {/* Left side / Form */}
+          <div className="flex min-h-[620px] flex-col justify-center px-6 py-8 sm:px-10 lg:px-12">
+            <div className="mx-auto w-full max-w-[430px]">
+              
+              {/* Mobile branding */}
+              <div className="mb-8 flex items-center gap-3 lg:hidden">
+                <div className="grid h-12 w-12 place-items-center rounded-2xl bg-[#E8F0F8] text-[#163B63]">
+                  <ShieldCheck className="h-6 w-6" strokeWidth={1.8} />
+                </div>
+                <div>
+                  <h1 className="text-xl font-extrabold text-slate-900" dir="ltr">
+                    AxonPOS
+                  </h1>
+                  <p className="text-[11px] tracking-[0.2em] text-slate-500" dir="ltr">
+                    SMART POS SYSTEM
+                  </p>
                 </div>
               </div>
-              <button type="submit" disabled={loading} className="flex h-14 w-full items-center justify-between rounded-xl bg-[#183D32] px-5 font-semibold text-white transition hover:bg-[#285344] focus-visible:ring-2 focus-visible:ring-[#183D32] focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60">
-                <span>{loading ? 'جارٍ التحقق...' : 'تسجيل الدخول'}</span>{loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <ArrowLeft className="h-5 w-5" />}
-              </button>
-            </form>
-            <p className="mt-7 flex items-center gap-2 text-xs leading-6 text-[#68766D]"><ShieldCheck className="h-4 w-4 shrink-0" /> استخدم بيانات الحساب المخصصة لك من إدارة النظام.</p>
+
+              <div className="mb-8">
+                <p className="mb-2 text-sm font-medium text-[#163B63]">تسجيل الدخول</p>
+                <h2 className="text-3xl font-extrabold tracking-tight text-slate-900">
+                  أهلاً بعودتك
+                </h2>
+                <p className="mt-2 text-sm text-slate-500">
+                  أدخل بياناتك للوصول إلى النظام.
+                </p>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700"
+                >
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-5" aria-busy={loading}>
+                <div>
+                  <label
+                    htmlFor="login-user"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    اسم المستخدم
+                  </label>
+                  <div className="relative">
+                    <User
+                      className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400"
+                      strokeWidth={1.8}
+                    />
+                    <input
+                      id="login-user"
+                      type="text"
+                      autoComplete="username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      required
+                      placeholder="أدخل اسم المستخدم"
+                      className="h-13 w-full rounded-2xl border border-slate-200 bg-slate-50 pr-12 pl-4 text-sm outline-none transition focus:border-[#163B63] focus:bg-white focus:ring-4 focus:ring-[#163B63]/10"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="login-password"
+                    className="mb-2 block text-sm font-semibold text-slate-700"
+                  >
+                    كلمة المرور
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400"
+                      strokeWidth={1.8}
+                    />
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      placeholder="أدخل كلمة المرور"
+                      className="h-13 w-full rounded-2xl border border-slate-200 bg-slate-50 pr-12 pl-12 text-sm outline-none transition focus:border-[#163B63] focus:bg-white focus:ring-4 focus:ring-[#163B63]/10"
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                      aria-pressed={showPassword}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute left-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-xl text-slate-500 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#163B63]/30"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-4.5 w-4.5" />
+                      ) : (
+                        <Eye className="h-4.5 w-4.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="relative flex h-13 w-full items-center justify-center rounded-2xl bg-[#163B63] px-5 text-sm font-bold text-white shadow-lg shadow-[#163B63]/20 transition hover:bg-[#0F2E4D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#163B63]/20 disabled:cursor-wait disabled:opacity-70"
+                >
+                  {loading ? (
+                    <Loader2 className="absolute left-4 h-5 w-5 animate-spin" />
+                  ) : (
+                    <ArrowLeft className="absolute left-4 h-5 w-5" />
+                  )}
+                  <span>{loading ? 'جارٍ التحقق...' : 'تسجيل الدخول'}</span>
+                </button>
+              </form>
+
+              <div className="mt-8 border-t border-slate-100 pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <span dir="ltr">AxonPOS</span>
+                  <span dir="ltr">Version {version}</span>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D9DDD5] pt-5 text-xs text-[#68766D]"><span>نظام الكشير الموحد</span><span dir="ltr">Version 1.0.0</span></footer>
-      </section>
-      <aside className="relative m-3 hidden overflow-hidden rounded-[28px] bg-[#183D32] p-12 text-white lg:flex lg:flex-col lg:justify-between xl:p-16">
-        <div aria-hidden="true" className="pointer-events-none absolute -left-40 -top-40 h-[520px] w-[520px] rounded-full border border-white/10" />
-        <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-[390px] w-[390px] rounded-full border border-white/10" />
-        <div className="relative flex items-center gap-3 text-sm text-[#E0D2B9]"><span className="h-2 w-2 rounded-full bg-[#C5A578]" /> إدارة الأعمال المتكاملة</div>
-        <div className="relative py-12">
-          <div className="mb-8 h-1 w-12 rounded-full bg-[#C5A578]" />
-          <h2 className="max-w-lg text-4xl font-bold leading-[1.5] xl:text-5xl">كل أعمالك،<br />في مكان واحد.</h2>
-          <p className="mt-5 max-w-md text-base leading-8 text-[#D1DED5]">من المبيعات اليومية إلى إدارة المخزون والحسابات، مساحة عمل واحدة لتنظيم عملياتك.</p>
-          <div className="mt-12 divide-y divide-white/10 border-y border-white/10">
-            {[[ShoppingCart, 'المبيعات ونقاط البيع'], [Package, 'المخازن وإدارة المواد'], [BarChart3, 'الحسابات والتقارير']].map(([Icon, label]) => (
-              <div key={label} className="flex items-center gap-4 py-4"><span className="grid h-10 w-10 place-items-center rounded-lg bg-white/10 text-[#E0D2B9]"><Icon className="h-5 w-5" /></span><span className="text-sm font-medium">{label}</span></div>
-            ))}
-          </div>
-        </div>
-        <div className="relative border-t border-white/15 pt-5 text-xs tracking-widest text-[#D1DED5]" dir="ltr">BUSINESS MANAGEMENT SYSTEM</div>
-      </aside>
+        </section>
+      </div>
     </main>
   );
 }

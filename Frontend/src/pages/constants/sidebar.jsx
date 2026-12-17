@@ -93,12 +93,27 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
     setOpenMenus(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const filteredNavItems = NAV_ITEMS.filter((item) => {
-    if (item.permission) {
-      return hasPermission(item.permission);
+const filteredNavItems = NAV_ITEMS.reduce((acc, item) => {
+    if (item.permission && !hasPermission(item.permission)) {
+      return acc;
     }
-    return true;
-  });
+
+    if (item.children && item.children.length > 0) {
+      const allowedChildren = item.children.filter(
+        (child) => !child.permission || hasPermission(child.permission)
+      );
+
+      if (allowedChildren.length === 0) {
+        return acc;
+      }
+
+      acc.push({ ...item, children: allowedChildren });
+      return acc;
+    }
+
+    acc.push(item);
+    return acc;
+  }, []);
 
   const projectName = brand.name || DEFAULT_NAME;
   const projectInitial = Array.from(projectName.trim())[0] || 'P';
@@ -171,12 +186,11 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
               <button
                 onClick={() => {
                   if (hasChildren) {
-                    // إذا كان يحتوي على أبناء، نفتح القائمة ونذهب تلقائياً لأول خيار فرعي (مثلاً عرض الكل)
-                    setOpenMenus(prev => ({ ...prev, [item.id]: !prev[item.id] }));
-                    setActiveTab(item.children[0].id); 
-                  } else {
-                    setActiveTab(item.id);
-                  }
+    setOpenMenus(prev => ({ ...prev, [item.id]: !prev[item.id] }));
+    setActiveTab(item.children[0].id);
+  } else {
+    setActiveTab(item.id);
+  }
                 }}
                 title={isCollapsed ? item.title : ''}
                 className={`w-full flex items-center ${

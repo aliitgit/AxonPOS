@@ -26,6 +26,10 @@ import {
   deleteWarehouse,
 } from '../../api/warehouses/warehousesapi'; // عدل المسار حسب هيكلة مشروعك
 
+
+import { hasPermission } from '../../utils/permissionHelper';
+
+
 const initialFormData = {
   name: '',
   code: '',
@@ -284,14 +288,17 @@ export default function WarehousesPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleOpenAddModal}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-page-accent px-5 py-3 text-sm font-bold text-page-on-accent shadow-md transition hover:-translate-y-0.5 hover:bg-page-accent-hover hover:shadow-lg focus:outline-none focus:ring-4 focus:ring-page-accent-soft"
-          >
-            <Plus className="h-4 w-4" />
+          {hasPermission('MANAGE_WAREHOUSES') && (
+            <button
+              type="button"
+              onClick={handleOpenAddModal}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-page-accent px-5 py-3 text-sm font-bold text-page-on-accent shadow-md transition hover:-translate-y-0.5 hover:bg-page-accent-hover hover:shadow-lg focus:outline-none focus:ring-4 focus:ring-page-accent-soft"
+            >
+
             إضافة مخزن جديد
+                        <Plus className="h-4 w-4" />
           </button>
+          )}
         </section>
 
         {/* ملخص سريع */}
@@ -558,6 +565,7 @@ export default function WarehousesPage() {
     </button> */}
 
     {/* زر التعديل */}
+    {hasPermission('MANAGE_WAREHOUSES') && 
     <button
       type="button"
       onClick={() => handleOpenEditModal(w)}
@@ -566,13 +574,15 @@ export default function WarehousesPage() {
     >
       <Edit3 className="h-4 w-4" />
     </button>
+    }
 
     {/* زر الحذف */}
-    <button
-      type="button"
-      onClick={() => handleDelete(w.id)}
-      disabled={deleting}
-      title="حذف المخزن"
+    {hasPermission('MANAGE_WAREHOUSES') && (
+      <button
+        type="button"
+        onClick={() => handleDelete(w.id)}
+        disabled={deleting}
+        title="حذف المخزن"
       className="flex h-9 w-9 items-center justify-center rounded-xl border border-page-border bg-page-panel text-page-muted transition hover:border-page-danger/40 hover:bg-page-danger-soft hover:text-page-danger disabled:cursor-not-allowed disabled:opacity-50"
     >
       {deleting ? (
@@ -581,6 +591,7 @@ export default function WarehousesPage() {
         <Trash2 className="h-4 w-4" />
       )}
     </button>
+    )}
   </div>
 </td>
                       </tr>

@@ -556,7 +556,7 @@ case 'barcode':
 
                         {/* زر التعديل */}
 {(() => {
-  const canEdit = hasPermission('EDIT_ITEMS');
+  const canEdit = hasPermission('EDITE_ITEMS');
   return (
     <button 
       type="button" 

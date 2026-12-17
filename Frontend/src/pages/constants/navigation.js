@@ -17,7 +17,7 @@ import {
 
 export const NAV_ITEMS = [
   { id: 'home', title: 'الرئيسية', shortcut: 'F1', path: '/', icon: Home },
-  { id: 'pos', title: 'الكاشير', shortcut: 'F2', path: '/pos', icon: ShoppingCart },
+  { id: 'pos', title: 'الكاشير', shortcut: 'F2', path: '/pos', icon: ShoppingCart,permission: 'VIEW_POS' },
 {
   id: 'warehouse',
   title: 'المخازن',
@@ -25,6 +25,7 @@ export const NAV_ITEMS = [
   path: '/warehouse',
   defaultChildPath: '/warehouse',
   icon: Warehouse,
+  permission: 'VIEW_WAREHOUSES',
   children: [
     {
       id: 'warehouse',
@@ -38,13 +39,14 @@ export const NAV_ITEMS = [
       shortcut: 'F3',
       path: '/warehouse/count',
       icon: ClipboardCheck,
+      permission: 'STOCK_COUNT',
     },
   ],
 },
-  { id: 'sales', title: 'قوائم البيع', shortcut: 'F3', path: '/sales', icon: Receipt },
-  { id: 'categories', title: 'الاصناف', shortcut: 'F4', path: '/categories', icon: Layers },
-  { id: 'units', title: 'الوحدات', shortcut: 'F4', path: '/units', icon: Boxes },
-  { id: 'suppliers', title: 'الموردين', shortcut: 'F5', path: '/suppliers', icon: MapPin },
+  { id: 'sales', title: 'قوائم البيع', shortcut: 'F3', path: '/sales', icon: Receipt, permission: 'CREATE_SALE' },
+  { id: 'categories', title: 'الاصناف', shortcut: 'F4', path: '/categories', icon: Layers, permission: 'MANAGE_CATEGORIES' },
+  { id: 'units', title: 'الوحدات', shortcut: 'F4', path: '/units', icon: Boxes, permission: 'MANAGE_CATEGORIES' },
+  { id: 'suppliers', title: 'الموردين', shortcut: 'F5', path: '/suppliers', icon: MapPin, permission: 'VIEW_SUPPLIERS' },
   
   // 👈 إضافة القائمة الفرعية للمواد هنا
   { 
@@ -55,7 +57,7 @@ export const NAV_ITEMS = [
     icon: Package,
     children: [
       { id: 'item', title: 'عرض الكل', path: '/item' },
-      { id: 'item-add', title: 'إضافة مادة', path: '/item/add' }
+      { id: 'item-add', title: 'إضافة مادة', path: '/item/add', permission: 'ADD_ITEMS' },
     ]
   },
 
@@ -66,11 +68,11 @@ export const NAV_ITEMS = [
   path: '/reports',
   icon: BarChart3,
   children: [
-    { id: 'account-statement', title: 'كشف حساب', path: '/reports/account-statement' },
-    { id: 'receipt-voucher', title: 'سند قبض', path: '/reports/receipt-voucher' },
-    { id: 'profit-report', title: 'كشف الأرباح', path: '/reports/profit-report' },
-    { id: 'sales-report', title: 'كشف المبيعات', path: '/reports/sales' },
-    { id: 'dept-report', title: 'كشف الديون', path: '/reports/debts' },
+    { id: 'account-statement', title: 'كشف حساب', path: '/reports/account-statement', permission: 'VIEW_REPORTS' },
+    { id: 'receipt-voucher', title: 'سند قبض', path: '/reports/receipt-voucher', permission: 'CREATE_VOUCHER' },
+    { id: 'profit-report', title: 'كشف الأرباح', path: '/reports/profit-report', permission: 'VIEW_PROFIT_REPORT' },
+    { id: 'sales-report', title: 'كشف المبيعات', path: '/reports/sales', permission: 'VIEW_REPORTS' },
+    { id: 'dept-report', title: 'كشف الديون', path: '/reports/debts', permission: 'VIEW_REPORTS' },
   ],
 },
 {
@@ -92,8 +94,9 @@ export const NAV_ITEMS = [
       id: 'cashbox-report',
       title: 'كشف صندوق',
       path: '/reports/cashbox',
+      permission: 'VIEW_CASHBOX',
     },
   ],
 },
-  { id: 'settings', title: 'الإعدادات', shortcut: 'F10', path: '/settings', icon: Settings },
+  { id: 'settings', title: 'الإعدادات', shortcut: 'F10', path: '/settings', icon: Settings,  permission: 'MANAGE_SETTINGS', },
 ];

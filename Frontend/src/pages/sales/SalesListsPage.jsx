@@ -19,6 +19,7 @@ import {
 } from '../../api/sales/salesListsApi';
 
 import {getCustomerBalance} from '../../api/cashersales/Customerbalanceapi';
+import {hasPermission} from '../../utils/permissionHelper';
 
 
 import {
@@ -1200,15 +1201,17 @@ const previousDebt = useMemo(() => {
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            disabled={saving || !!restoringId || deleting || loadingInit || !!initError}
-            onClick={openHistory}
-            className={TOP_BTN_CLASS}
-          >
-            <History className="h-4 w-4" />
-            <span>القوائم السابقة</span>
-          </button>
+{hasPermission('VIEW_SALES_LIST') && (
+  <button
+    type="button"
+    disabled={saving || !!restoringId || deleting || loadingInit || !!initError}
+    onClick={openHistory}
+    className={TOP_BTN_CLASS}
+  >
+    <History className="h-4 w-4" />
+    <span>القوائم السابقة</span>
+  </button>
+)}
 
           {isEdit && (
             <button

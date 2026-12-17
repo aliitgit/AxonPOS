@@ -1,7 +1,7 @@
 {
   "name": "AxonPOS",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.0.9",
   "type": "module",
   "main": "main.cjs",
   "scripts": {
@@ -39,6 +39,7 @@
       "target": [
         {
           "target": "nsis",
+          "icon": "public/img/AxonPOS.ico",
           "arch": [
             "x64"
           ]
@@ -46,7 +47,11 @@
       ]
     },
     "nsis": {
-      "include": "build/installer.nsh"
+      "installerIcon": "public/img/AxonPOS.ico",
+      "uninstallerIcon": "public/img/AxonPOS.ico",
+      "installerHeaderIcon": "public/img/AxonPOS.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     },
     "publish": [
       {

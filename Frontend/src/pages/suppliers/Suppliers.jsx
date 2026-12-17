@@ -15,6 +15,10 @@ import {
   AlertCircle,
   Truck,
 } from 'lucide-react';
+
+import { hasPermission } from '../../utils/permissionHelper';
+
+
 import {
   getSuppliers,
   createSupplier,
@@ -259,14 +263,17 @@ export default function SuppliersPage() {
             </div>
           </div>
 
+{hasPermission('MANAGE_SUPPLIERS') && (
           <button
             type="button"
             onClick={handleOpenAddModal}
             className={`inline-flex items-center justify-center gap-2 rounded-xl ${appearanceClasses.button} px-5 py-3 text-sm font-bold shadow-md transition hover:-translate-y-0.5 hover:shadow-lg focus:outline-none ${appearanceClasses.focus}`}
           >
-            <Plus className="h-4 w-4" />
+
             إضافة مورد جديد
+                        <Plus className="h-4 w-4" />
           </button>
+)}
         </section>
 
         {/* ملخص سريع */}
@@ -496,14 +503,19 @@ export default function SuppliersPage() {
 
                         <td className="px-5 py-4">
                           <div className="flex items-center justify-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditModal(supplier)}
-                              title="تعديل بيانات المورد"
-                              className={`flex h-9 w-9 items-center justify-center rounded-xl border ${theme.borderCard} ${theme.bgCard} ${theme.textSecondary} transition ${appearanceClasses.accentHover}`}
+
+                            {hasPermission('MANAGE_SUPPLIERS') && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditModal(supplier)}
+                                title="تعديل بيانات المورد"
+                                className={`flex h-9 w-9 items-center justify-center rounded-xl border ${theme.borderCard} ${theme.bgCard} ${theme.textSecondary} transition ${appearanceClasses.accentHover}`}
                             >
                               <Edit3 className="h-4 w-4" />
                             </button>
+                            )}
+
+                            {hasPermission('MANAGE_SUPPLIERS') && (
 
                             <button
                               type="button"
@@ -518,6 +530,7 @@ export default function SuppliersPage() {
                                 <Trash2 className="h-4 w-4" />
                               )}
                             </button>
+                            )}
                           </div>
                         </td>
                       </tr>

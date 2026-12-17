@@ -24,6 +24,7 @@ import WarehouseCountPage from '../warehouses/WarehouseCountPage';
 import UserCashboxReportPage from '../report/UserCashboxReportPage';
 import SalesListsPage from '../sales/SalesListsPage';
 import SettingsPage from '../settings/SettingsPage';
+import { hasPermission } from '../../utils/permissionHelper';
 
 import {
   ShoppingCart,
@@ -35,7 +36,7 @@ import {
   Users as UsersIconGroup,
   UserCheck,
   Settings,
-  Edit3,
+  SlidersHorizontal,
   Home as HomeIcon,
   X,
   ShieldCheck,
@@ -59,7 +60,7 @@ const allModules = [
   { id: 'sales', title: 'قوائم المبيعات', shortcut: 'F4', icon: Boxes },
   { id: 'suppliers', title: 'الموردين', shortcut: 'F5', icon: MapPin },
   { id: 'item', title: 'عرض المواد', shortcut: 'F11', icon: Package },
-  { id: 'item-add', title: 'إضافة مادة', icon: Package },
+  { id: 'item-add', title: 'إضافة مادة', icon: Package , permission: 'ADD_ITEMS'},
   { id: 'invoices', title: 'الفواتير', shortcut: 'F6', icon: FileText },
   { id: 'reports', title: 'التقارير', shortcut: 'F7', icon: BarChart3 },
   { id: 'account-statement', title: 'كشف حساب', icon: FileText, hiddenByDefault: true },
@@ -72,13 +73,12 @@ const allModules = [
   { id: 'users', title: 'المستخدمون', shortcut: 'F9', icon: UserCheck },
   { id: 'cashbox-report', title: 'كشف الصندوق', icon: FileText, hiddenByDefault: true },
   { id: 'settings', title: 'الإعدادات', shortcut: 'F10', icon: Settings },
-  { id: 'edit', title: 'تعديل', shortcut: '', icon: Edit3, isEdit: true },
 ];
 
 const ALL_MODULE_IDS = allModules.map((m) => m.id);
 const FIXED_IDS = allModules.filter((m) => m.fixed).map((m) => m.id);
 const DEFAULT_VISIBLE_IDS = allModules
-  .filter((m) => !m.isEdit && !m.hiddenByDefault)
+  .filter((m) => !m.hiddenByDefault)
   .map((m) => m.id);
 
 /* ------------------------------------------------------------------ */
@@ -111,7 +111,7 @@ function loadVisibleIds(storageKey) {
       const visible = sanitizeIds(parsed.visible);
       const known = new Set(sanitizeIds(parsed.known));
       const newlyAdded = allModules
-        .filter((m) => !known.has(m.id) && !m.isEdit && !m.hiddenByDefault)
+        .filter((m) => !known.has(m.id) && !m.hiddenByDefault)
         .map((m) => m.id);
       return withFixed([...visible, ...newlyAdded]);
     }
@@ -180,9 +180,8 @@ function CustomizeModulesModal({ open, onClose, visibleIds, onChangeVisibleIds, 
 
   if (!open) return null;
 
-  const customizableModules = allModules.filter((m) => !m.isEdit);
   const visibleSet = new Set(visibleIds);
-  const shownCount = customizableModules.filter((m) => m.fixed || visibleSet.has(m.id)).length;
+  const shownCount = allModules.filter((m) => m.fixed || visibleSet.has(m.id)).length;
 
   const toggleModule = (mod) => {
     if (mod.fixed) return;
@@ -202,16 +201,16 @@ function CustomizeModulesModal({ open, onClose, visibleIds, onChangeVisibleIds, 
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="تخصيص الإجراءات السريعة"
+        aria-label="تخصيص الاختصارات"
         className="themed-page w-full max-w-xl rounded-2xl border border-page-border bg-page-panel p-5 text-page-text shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between border-b border-page-border pb-3">
           <div>
-            <h2 className="text-base font-bold text-page-text">تخصيص الإجراءات السريعة</h2>
+            <h2 className="text-base font-bold text-page-text">تخصيص الاختصارات</h2>
             <p className="text-xs text-page-muted">
               اختر الأقسام التي تظهر في الشاشة الرئيسية لحسابك فقط ({shownCount} من{' '}
-              {customizableModules.length})
+              {allModules.length})
             </p>
           </div>
           <button
@@ -225,7 +224,7 @@ function CustomizeModulesModal({ open, onClose, visibleIds, onChangeVisibleIds, 
         </div>
 
         <div className="grid max-h-[60vh] grid-cols-2 gap-2.5 overflow-y-auto sm:grid-cols-3">
-          {customizableModules.map((mod) => {
+          {allModules.map((mod) => {
             const checked = Boolean(mod.fixed) || visibleSet.has(mod.id);
             return (
               <label
@@ -287,9 +286,6 @@ export default function Home() {
   /* ----------------------- المستخدم الحالي ----------------------- */
   const storedData = (typeof getStoredUser === 'function' ? getStoredUser() : null) || {};
   const user = storedData.user || storedData;
-  const userName =
-    user.full_name || user.name || user.username || localStorage.getItem('userName') || 'مستخدم النظام';
-
   const currentUserKey = resolveCurrentUserKey(user);
   const storageKey = `home_visible_modules_${currentUserKey}`;
 
@@ -317,10 +313,15 @@ export default function Home() {
 
   const closeCustomize = useCallback(() => setCustomizeOpen(false), []);
 
-  // العناصر المعروضة فقط في الشاشة الرئيسية (allModules نفسها لا تتغير)
+// العناصر المعروضة فقط في الشاشة الرئيسية (allModules نفسها لا تتغير)
   const displayedModules = useMemo(() => {
     const visibleSet = new Set(visibleModuleIds);
-    return allModules.filter((mod) => mod.isEdit || mod.fixed || visibleSet.has(mod.id));
+    return allModules.filter(
+      (mod) =>
+        !mod.fixed &&
+        visibleSet.has(mod.id) &&
+        (!mod.permission || hasPermission(mod.permission))
+    );
   }, [visibleModuleIds]);
 
   /* ----------------------------- التبويبات ----------------------------- */
@@ -338,12 +339,6 @@ export default function Home() {
     // البحث دائماً في allModules الكاملة (حتى لو كان العنصر مخفياً من الشاشة الرئيسية)
     const item = typeof input === 'string' ? allModules.find((m) => m.id === input) : input;
     if (!item?.id) return false;
-
-    // زر "تعديل" لا يفتح تبويباً، بل مودل التخصيص
-    if (item.isEdit) {
-      setCustomizeOpen(true);
-      return true;
-    }
 
     // يرجع true إذا فُتح التبويب أو فُعّل، و false إذا منع الحد الأقصى فتحه
     if (!forceNew) {
@@ -521,53 +516,54 @@ export default function Home() {
         <main className={`flex-1 p-1 overflow-y-auto ${theme.bgMain} ${theme.textPrimary}`}>
           {activeTab === 'home' && (
             <div className="themed-page min-h-full bg-page-background text-page-text">
-              <div className="mb-8">
-                <h1 className="text-2xl font-bold">
-                مرحباً {userName}.
-                </h1>
-                <p className="mt-1 text-sm text-page-muted">
-                  اختر قسم من القائمة الجانبية أو الاختصارات للبدء بالعمل.
-                </p>
-              </div>
+              <section aria-labelledby="home-shortcuts-title" className="mx-auto max-w-[78rem] px-4 py-6 sm:px-6 sm:py-8">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-page-border pb-4">
+                  <h1 id="home-shortcuts-title" className="text-xl font-bold">الاختصارات</h1>
+                  <button
+                    type="button"
+                    onClick={() => setCustomizeOpen(true)}
+                    aria-haspopup="dialog"
+                    className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-page-border bg-page-panel px-3.5 text-xs font-bold text-page-secondary transition-colors hover:border-page-accent hover:text-page-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-accent"
+                  >
+                    <SlidersHorizontal aria-hidden="true" className="size-4 text-page-accent-text" />
+                    تخصيص الاختصارات
+                  </button>
+                </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {displayedModules
-                  .filter((m) => m.id !== 'home')
-                  .map((card) => {
-                    const IconComp = card.icon;
-                    return (
-                      <button
-                        key={card.id}
-                        onClick={() => handleOpenTab(card)}
-                        className={`group relative flex h-36 flex-col items-center justify-center rounded-2xl border border-page-border bg-page-panel p-6 shadow-sm transition duration-200 hover:border-page-accent hover:shadow-md ${
-                          card.isEdit ? 'border-dashed' : ''
-                        }`}
-                      >
-                        {card.shortcut && (
-                          <span className="absolute top-3 left-3 rounded-md border border-page-accent/25 bg-page-accent-soft px-2 py-0.5 text-page-caption font-semibold text-page-accent-text">
-                            {card.shortcut}
+                {displayedModules.length > 0 ? (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,8.25rem),1fr))] gap-3 sm:grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))]">
+                    {displayedModules.map((card) => {
+                      const IconComp = card.icon;
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          onClick={() => handleOpenTab(card)}
+                          className="group flex min-h-28 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-page-border bg-page-panel p-3.5 text-start shadow-sm transition-colors hover:border-page-accent hover:bg-page-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-accent"
+                        >
+                          <span className="flex w-full items-start justify-between gap-2">
+                            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-page-accent-soft text-page-accent-text">
+                              <IconComp aria-hidden="true" className="size-5" />
+                            </span>
+                            {card.shortcut && (
+                              <kbd dir="ltr" className="rounded-md border border-page-border bg-page-subtle px-1.5 py-0.5 font-mono text-[10px] leading-4 text-page-secondary">
+                                {card.shortcut}
+                              </kbd>
+                            )}
                           </span>
-                        )}
-
-                        <div
-                          className={`w-12 h-12 rounded-xl flex items-center justify-center mb-3 transition-transform group-hover:scale-110 ${
-                            card.isEdit
-                              ? 'bg-page-subtle text-page-muted'
-                              : 'bg-page-accent-soft text-page-accent-text'
-                          }`}
-                        >
-                          <IconComp className="w-6 h-6" />
-                        </div>
-
-                        <span
-                          className="text-sm font-bold text-page-secondary transition group-hover:text-page-accent-text"
-                        >
-                          {card.title}
-                        </span>
-                      </button>
-                    );
-                  })}
-              </div>
+                          <span className="text-sm font-bold leading-6 transition-colors group-hover:text-page-accent-text">
+                            {card.title}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-page-border py-8 text-center text-sm text-page-muted">
+                    اختر الأقسام من «تخصيص الاختصارات» لعرضها هنا.
+                  </p>
+                )}
+              </section>
             </div>
           )}
 
@@ -602,6 +598,13 @@ export default function Home() {
             <div className="animate-fadeIn">
               <UserPermissions
                 user={openTabs.find((t) => t.id === activeTab)?.user}
+                onRoleSaved={(roleId) => {
+                  setOpenTabs((tabs) => tabs.map((tab) => (
+                    tab.id === activeTab && tab.user
+                      ? { ...tab, user: { ...tab.user, role_id: roleId } }
+                      : tab
+                  )));
+                }}
                 onClose={() => {
                   const updatedTabs = openTabs.filter((t) => t.id !== activeTab);
                   setOpenTabs(updatedTabs);

@@ -1,393 +1,722 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  ShieldCheck, 
-  Save, 
-  ArrowRight, 
-  CheckSquare, 
-  Square, 
-  Loader2,
+import React, { useEffect, useId, useState } from 'react';
+import {
   AlertCircle,
-  UserCog,
-  Warehouse
+  ArrowRight,
+  BarChart3,
+  Check,
+  Ellipsis,
+  Loader2,
+  Package,
+  Receipt,
+  Save,
+  Settings,
+  ShieldCheck,
+  Truck,
+  Users,
+  Warehouse,
+  LayoutGrid,
+  CheckSquare,
 } from 'lucide-react';
-import { getPermissions, updateUserPermissions, getUserPermissions } from '../../api/permissions/permissionsapi';
-import { getUserWarehouses, updateUserWarehouses } from '../../api/warehouses/userwarehousesapi';
-import { useTheme } from '../constants/ThemeContext';
-import { appearanceClasses } from '../constants/theme';
+import {
+  getPermissions,
+  getUserPermissions,
+  updateUserPermissions,
+} from '../../api/permissions/permissionsapi';
+import {
+  getUserWarehouses,
+  updateUserWarehouses,
+} from '../../api/warehouses/userwarehousesapi';
+import ThemedPage from '../constants/ThemedPage';
 
-export default function UserPermissions({ user, onClose, onSaveSuccess }) {
-  const { theme, currentThemeKey } = useTheme();
-  // حالة هل المستخدم مدير نظام أم لا
-  const [isAdmin, setIsAdmin] = useState(Number(user?.role_id) === 1);
-  // حالة الصلاحيات المحددة للمستخدم
+const GROUPS = [
+  {
+    id: 'sales',
+    title: 'المبيعات والكاشير',
+    icon: Receipt,
+    match: /(?:^|_)(?:SALES?|POS|CASHIER|INVOICES?|VOUCHERS?)(?:_|$)/,
+  },
+  {
+    id: 'warehouses',
+    title: 'المخازن',
+    icon: Warehouse,
+    match: /(?:^|_)(?:WAREHOUSES?|STOCK|INVENTORY)(?:_|$)/,
+  },
+  {
+    id: 'reports',
+    title: 'التقارير والكشوفات',
+    icon: BarChart3,
+    match: /(?:^|_)(?:REPORTS?|CASHBOX|STATEMENTS?)(?:_|$)/,
+  },
+  {
+    id: 'items',
+    title: 'المواد والأصناف',
+    icon: Package,
+    match: /(?:^|_)(?:ITEMS?|MATERIALS?|PRODUCTS?|CATEGOR(?:Y|IES)|UNITS?)(?:_|$)/,
+  },
+  {
+    id: 'suppliers',
+    title: 'الموردون',
+    icon: Truck,
+    match: /(?:^|_)SUPPLIERS?(?:_|$)/,
+  },
+  {
+    id: 'users',
+    title: 'المستخدمون والصلاحيات',
+    icon: Users,
+    match: /(?:^|_)(?:USERS?|ROLES?|PERMISSIONS?)(?:_|$)/,
+  },
+  {
+    id: 'settings',
+    title: 'الإعدادات',
+    icon: Settings,
+    match: /(?:^|_)(?:SETTINGS?|BACKUPS?)(?:_|$)/,
+  },
+  { id: 'other', title: 'صلاحيات أخرى', icon: Ellipsis },
+];
+
+const GROUPS_BY_MATCH_PRIORITY = [
+  GROUPS.find(({ id }) => id === 'reports'),
+  ...GROUPS.filter(({ id }) => id !== 'reports'),
+];
+
+const secondaryButton =
+  'inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-page-border bg-page-panel px-3.5 text-xs font-bold text-page-secondary transition-colors hover:bg-page-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-accent disabled:cursor-not-allowed disabled:opacity-55';
+
+const primaryButton =
+  'inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl bg-page-accent px-4 text-xs font-bold text-page-on-accent transition-colors hover:bg-page-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-accent disabled:cursor-not-allowed disabled:opacity-55';
+
+function selectedIn(options, selected) {
+  return options.filter(({ id }) => selected.includes(id)).length;
+}
+
+function StatCard({ icon: Icon, label, value, hint }) {
+  return (
+    <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold text-page-muted">{label}</p>
+          <p className="mt-2 text-xl font-extrabold tabular-nums text-page-primary">{value}</p>
+          {hint ? <p className="mt-1 text-xs text-page-muted">{hint}</p> : null}
+        </div>
+        <span className="grid size-10 place-items-center rounded-xl bg-page-accent-soft text-page-accent-text">
+          <Icon className="size-5" />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function PermissionList({
+  title,
+  options,
+  selected,
+  disabled,
+  onChange,
+  emptyMessage,
+}) {
+  const count = selectedIn(options, selected);
+  const allSelected = options.length > 0 && count === options.length;
+
+  const toggleAll = () => {
+    const groupIds = new Set(options.map(({ id }) => id));
+    onChange(
+      allSelected
+        ? selected.filter((id) => !groupIds.has(id))
+        : [...new Set([...selected, ...groupIds])]
+    );
+  };
+
+  return (
+    <fieldset disabled={disabled} className="min-w-0">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <legend className="text-sm font-extrabold text-page-primary">{title}</legend>
+          <p className="mt-1 text-xs text-page-muted">
+            {count} من {options.length} محددة
+          </p>
+        </div>
+
+        {options.length > 0 && (
+          <button type="button" onClick={toggleAll} className={secondaryButton}>
+            <CheckSquare className="size-4" />
+            {allSelected ? 'إلغاء تحديد المجموعة' : 'تحديد المجموعة'}
+          </button>
+        )}
+      </div>
+
+      {options.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-page-border bg-page-subtle px-4 py-10 text-center text-sm text-page-muted">
+          {emptyMessage}
+        </div>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
+          {options.map(({ id, label, code, isMain }) => {
+            const checked = selected.includes(id);
+
+            return (
+              <label
+                key={id}
+                className={`group flex min-h-[88px] items-start gap-3 rounded-2xl border px-4 py-3 transition-all focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-page-accent ${
+                  checked
+                    ? 'border-page-accent/35 bg-page-accent-soft shadow-sm'
+                    : 'border-page-border bg-page-panel hover:border-page-accent/30 hover:bg-page-hover'
+                } ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() =>
+                    onChange(
+                      checked
+                        ? selected.filter((value) => value !== id)
+                        : [...selected, id]
+                    )
+                  }
+                  className="mt-1 size-4 shrink-0 accent-page-accent"
+                />
+
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2 ">
+                    <span className="text-sm font-semibold text-page-primary [overflow-wrap:anywhere]">
+                      {label}
+                    </span>
+                    {isMain && (
+                      <span className="rounded-lg bg-page-subtle px-2 py-0.5 text-[11px] font-bold text-page-muted">
+                        رئيسي
+                      </span>
+                    )}
+                  </span>
+
+                  {code ? (
+                    <bdi
+                      dir="ltr"
+                      className="mt-1 block text-right font-mono text-[11px] text-page-muted [overflow-wrap:anywhere]"
+                    >
+                      {code}
+                    </bdi>
+                  ) : null}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+export default function UserPermissions({
+  user,
+  onClose,
+  onRoleSaved,
+  onSaveSuccess,
+}) {
+  return (
+    <ThemedPage className="px-3 py-4 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
+      <PermissionsEditor
+        key={user?.id}
+        user={user}
+        onClose={onClose}
+        onRoleSaved={onRoleSaved}
+        onSaveSuccess={onSaveSuccess}
+      />
+    </ThemedPage>
+  );
+}
+
+function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
+  const id = useId();
+  const userId = user?.id;
+  const userName = user?.full_name || user?.username || 'المستخدم';
+
+  const [initialAdmin] = useState(() => Number(user?.role_id) === 1);
+  const [isAdmin, setIsAdmin] = useState(initialAdmin);
+  const [permissions, setPermissions] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
   const [selectedPermissions, setSelectedPermissions] = useState([]);
-  const [permissionsList, setPermissionsList] = useState([]);
-
-  // حالات صلاحيات المخازن
-  const [warehousesList, setWarehousesList] = useState([]);
   const [selectedWarehouses, setSelectedWarehouses] = useState([]);
-
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [activeGroupId, setActiveGroupId] = useState('sales');
+  const [loadState, setLoadState] = useState('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState(null);
 
-  // جلب الصلاحيات العامة والمخازن وصلاحيات المستخدم عند فتح التاب
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        setError(null);
+    if (!userId) return;
 
-        // 1. جلب كافة صلاحيات النظام العامة
-        const res = await getPermissions();
-        let allPerms = [];
-        if (res && res.permissions) {
-          allPerms = res.permissions;
-        } else if (Array.isArray(res)) {
-          allPerms = res;
-        }
-        setPermissionsList(allPerms);
+    let current = true;
 
-        // 2. جلب جميع المخازن وحالة وصول المستخدم إليها
-        const whRes = await getUserWarehouses(user.id);
-        let allWarehouses = [];
-        if (whRes && whRes.warehouses) {
-          allWarehouses = whRes.warehouses;
-        } else if (Array.isArray(whRes)) {
-          allWarehouses = whRes;
-        }
-        setWarehousesList(allWarehouses);
+    Promise.all([
+      getPermissions(),
+      getUserWarehouses(userId),
+      initialAdmin ? null : getUserPermissions(userId),
+    ])
+      .then(([permissionResponse, warehouseResponse, userResponse]) => {
+        if (!current) return;
 
-        const isUserAdmin = Number(user?.role_id) === 1;
-        setIsAdmin(isUserAdmin);
+        const permissionRows = permissionResponse?.permissions ?? permissionResponse;
+        const warehouseRows = warehouseResponse?.warehouses ?? warehouseResponse;
+        const currentPermissions = Array.isArray(userResponse)
+          ? userResponse
+          : userResponse?.permissions ?? [];
 
-        if (isUserAdmin) {
-          // إذا كان مديراً، تفعيل كافة الصلاحيات وكل المخازن تلقائياً
-          setSelectedPermissions(allPerms.map(p => p.code));
-          setSelectedWarehouses(allWarehouses.map(w => w.warehouse_id));
-        } else {
-          // إذا لم يكن مديراً، جلب صلاحياته الخاصة بالنظام
-          const userPermsRes = await getUserPermissions(user.id);
-          if (userPermsRes && userPermsRes.permissions) {
-            setSelectedPermissions(userPermsRes.permissions);
-          } else {
-            setSelectedPermissions([]);
-          }
-
-          // جلب المخازن التي يمتلك صلاحية الوصول إليها فقط
-          const activeWhs = allWarehouses.filter(w => w.has_access).map(w => w.warehouse_id);
-          setSelectedWarehouses(activeWhs);
+        if (
+          !Array.isArray(permissionRows) ||
+          !Array.isArray(warehouseRows) ||
+          !Array.isArray(currentPermissions)
+        ) {
+          throw new Error('Unexpected permissions or warehouses response');
         }
 
-      } catch (err) {
-        console.error('فشل جلب البيانات:', err);
-        setError('تعذر تحميل قائمة الصلاحيات والمخازن من الخادم.');
-      } finally {
-        setLoading(false);
-      }
+        setPermissions(permissionRows);
+        setWarehouses(warehouseRows);
+        setSelectedPermissions(currentPermissions);
+        setSelectedWarehouses(
+          initialAdmin
+            ? []
+            : warehouseRows
+                .filter((warehouse) => warehouse.has_access)
+                .map((warehouse) => warehouse.warehouse_id)
+        );
+        setLoadState('ready');
+      })
+      .catch(() => {
+        if (current) setLoadState('error');
+      });
+
+    return () => {
+      current = false;
     };
+  }, [userId, initialAdmin, loadAttempt]);
 
-    if (user?.id) {
-      fetchData();
-    }
-  }, [user]);
+  const warehouseOptions = warehouses.map((warehouse) => ({
+    id: warehouse.warehouse_id,
+    label: warehouse.warehouse_name,
+    code: warehouse.code,
+    isMain: warehouse.is_main,
+  }));
 
-  // التعامل مع خيار "تعيين مدير"
-  const handleToggleAdmin = (e) => {
-    const checked = e.target.checked;
-    setIsAdmin(checked);
+  const groupedOptions = new Map(GROUPS.map((group) => [group.id, []]));
 
-    if (checked) {
-      // إذا تم تفعيل خيار المدير، نحدد كل الصلاحيات وكل المخازن تلقائياً
-      const allCodes = permissionsList.map(p => p.code);
-      setSelectedPermissions(allCodes);
-      const allWhIds = warehousesList.map(w => w.warehouse_id);
-      setSelectedWarehouses(allWhIds);
-    } else {
-      setSelectedPermissions([]);
-      setSelectedWarehouses([]);
-    }
-  };
+  for (const permission of permissions) {
+    const code = permission.code.toUpperCase();
+    const group = GROUPS_BY_MATCH_PRIORITY.find((entry) => entry.match?.test(code));
+    groupedOptions.get(group?.id ?? 'other').push({
+      id: permission.code,
+      label: permission.description || permission.code,
+      code: permission.description ? permission.code : '',
+    });
+  }
 
-  // تبديل اختيار صلاحية محددة للنظام
-  const togglePermission = (code) => {
-    if (isAdmin) {
-      setIsAdmin(false); // إلغاء خيار المدير الكلي عند التعديل اليدوي
-    }
+  const groups = GROUPS.map((group) => ({
+    ...group,
+    options: groupedOptions.get(group.id),
+  })).filter((group) => group.id === 'warehouses' || group.options.length > 0);
 
-    setSelectedPermissions(prev => 
-      prev.includes(code)
-        ? prev.filter(c => c !== code)
-        : [...prev, code]
-    );
-  };
+  const activeGroup = groups.find((group) => group.id === activeGroupId) ?? groups[0];
 
-  // تبديل اختيار مخزن محدد
-  const toggleWarehouse = (warehouseId) => {
-    if (isAdmin) {
-      setIsAdmin(false); // إلغاء خيار المدير الكلي عند التعديل اليدوي
-    }
+  const effectivePermissions = isAdmin
+    ? permissions.map(({ code }) => code)
+    : selectedPermissions;
 
-    setSelectedWarehouses(prev => 
-      prev.includes(warehouseId)
-        ? prev.filter(id => id !== warehouseId)
-        : [...prev, warehouseId]
-    );
-  };
+  const effectiveWarehouses = isAdmin
+    ? warehouseOptions.map(({ id }) => id)
+    : selectedWarehouses;
 
-  // تحديد أو إلغاء تحديد كل الصلاحيات يدوياً
-  const toggleAllPermissions = () => {
-    const allCodes = permissionsList.map(p => p.code);
-    const isAllSelected = allCodes.length > 0 && allCodes.every(c => selectedPermissions.includes(c));
+  const handleTabKey = (event, index) => {
+    const nextIndex = {
+      ArrowLeft: (index + 1) % groups.length,
+      ArrowDown: (index + 1) % groups.length,
+      ArrowRight: (index + groups.length - 1) % groups.length,
+      ArrowUp: (index + groups.length - 1) % groups.length,
+      Home: 0,
+      End: groups.length - 1,
+    }[event.key];
 
-    if (isAllSelected) {
-      setSelectedPermissions([]);
-      setIsAdmin(false);
-    } else {
-      setSelectedPermissions(allCodes);
-    }
-  };
+    if (nextIndex === undefined) return;
 
-  // تحديد أو إلغاء تحديد كل المخازن يدوياً
-  const toggleAllWarehouses = () => {
-    const allWhIds = warehousesList.map(w => w.warehouse_id);
-    const isAllSelected = allWhIds.length > 0 && allWhIds.every(id => selectedWarehouses.includes(id));
-
-    if (isAllSelected) {
-      setSelectedWarehouses([]);
-    } else {
-      setSelectedWarehouses(allWhIds);
-    }
+    event.preventDefault();
+    event.currentTarget.parentElement
+      .querySelectorAll('[role="tab"]')
+      [nextIndex]?.focus();
+    setActiveGroupId(groups[nextIndex].id);
   };
 
   const handleSave = async () => {
+    if (!userId || loadState !== 'ready' || saving) return;
+
     setSaving(true);
+    setSaveFeedback(null);
+    let permissionsSaved = false;
+    const roleId = isAdmin ? 1 : 2;
+
     try {
-      const payloadPermissions = {
-        userId: user?.id,
-        role_id: isAdmin ? 1 : 2, 
-        permissions: selectedPermissions
-      };
+      await updateUserPermissions({
+        userId,
+        role_id: roleId,
+        permissions: effectivePermissions,
+      });
+      permissionsSaved = true;
+      onRoleSaved?.(roleId);
 
-      const payloadWarehouses = {
-        user_id: user?.id,
-        warehouse_ids: selectedWarehouses
-      };
-
-      console.log('إرسال بيانات الحفظ للـ Backend:', { payloadPermissions, payloadWarehouses });
-      
-      // حفظ صلاحيات النظام ودور المستخدم وحفظ صلاحيات المخازن معاً
-      await updateUserPermissions(payloadPermissions);
-      await updateUserWarehouses(payloadWarehouses);
-
-      if (onSaveSuccess) {
-        onSaveSuccess(`تم تحديث صلاحيات ودور المستخدم ${user?.full_name || user?.username} بنجاح`);
-      }
-    } catch (err) {
-      console.error(err);
-      alert('حدث خطأ أثناء حفظ الصلاحيات، يرجى المحاولة مرة أخرى.');
+      await updateUserWarehouses({
+        user_id: userId,
+        warehouse_ids: effectiveWarehouses,
+      });
+    } catch {
+      setSaveFeedback({
+        error: true,
+        message: permissionsSaved
+          ? 'تم حفظ الدور وصلاحيات النظام، لكن تعذّر حفظ الوصول إلى المخازن. حاول الحفظ مرة أخرى.'
+          : 'تعذّر إكمال حفظ الصلاحيات. حاول مرة أخرى.',
+      });
+      return;
     } finally {
       setSaving(false);
     }
+
+    const message = `تم حفظ صلاحيات ${userName}.`;
+    setSaveFeedback({ error: false, message });
+    onSaveSuccess?.(message);
   };
 
-  const isAllPermissionsSelected = permissionsList.length > 0 && permissionsList.every(p => selectedPermissions.includes(p.code));
-  const isAllWarehousesSelected = warehousesList.length > 0 && warehousesList.every(w => selectedWarehouses.includes(w.warehouse_id));
-  const unselectedClasses = `${theme.bgField} ${theme.borderCard} ${theme.textCard} ${theme.bgHover}`;
+  const loadFailed = !userId || loadState === 'error';
+
+  const selectedPermissionsCount = effectivePermissions.length;
+  const selectedWarehousesCount = effectiveWarehouses.length;
 
   return (
-    <div
-      className={`themed-page relative w-full ${theme.bgMain} p-3 ${theme.textPrimary}`}
-      style={{ colorScheme: currentThemeKey }}
-      dir="rtl"
-    >
-      <div className="w-full space-y-4">
-        
-        {/* Header الصفحة */}
-        <section className={`flex flex-col gap-4 rounded-[22px] border ${theme.borderCard} ${theme.bgCard} p-4 sm:p-5 shadow-[0_8px_28px_rgba(31,55,83,0.05)] sm:flex-row sm:items-center sm:justify-between`}>
-          <div className="flex items-center gap-4">
-            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${appearanceClasses.accent}`}>
-              <ShieldCheck className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className={`text-lg font-extrabold ${theme.textHeading}`}>
-                  صلاحيات المستخدم: <span className={appearanceClasses.accentText}>{user?.full_name || user?.username}</span>
-                </h1>
-                <span className={`rounded-full border ${appearanceClasses.accentBorder} ${appearanceClasses.accent} px-2.5 py-0.5 text-[length:calc(var(--app-font-size)*10/14)] font-bold`}>
-                  {isAdmin ? 'مدير نظام' : 'مستخدم / كاشير'}
-                </span>
-              </div>
-              <p className={`text-xs ${theme.textSecondary} mt-0.5`}>
-                تحديد وإدارة مستويات الوصول والوظائف والمخازن المسموح بها لهذا الحساب[cite: 4].
+    <div className="w-full space-y-4">
+      {/* Header */}
+      <header className="rounded-3xl border border-page-border bg-page-panel p-4 shadow-sm sm:p-5">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-page-accent-soft text-page-accent-text">
+              <ShieldCheck className="size-6" />
+            </span>
+
+            <div className="min-w-0">
+              <h1 className="text-xl font-extrabold text-page-primary">
+                تخصيص صلاحيات المستخدمين
+              </h1>
+              <p className="mt-1 text-sm text-page-secondary [overflow-wrap:anywhere]">
+                {userName}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
+          <div className="flex flex-wrap gap-2">
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
-                className={`inline-flex items-center gap-1.5 rounded-xl border ${theme.borderCard} ${theme.bgCard} px-4 py-2.5 text-xs font-bold ${theme.textCard} ${theme.bgHover} transition cursor-pointer`}
+                disabled={saving}
+                className={secondaryButton}
               >
-                <ArrowRight className="h-4 w-4" />
-                إغلاق التاب
+                <ArrowRight className="size-4" />
+                العودة للمستخدمين
               </button>
             )}
 
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || loading}
-              className={`inline-flex items-center gap-2 rounded-xl ${appearanceClasses.button} px-5 py-2.5 text-xs font-bold shadow-md transition cursor-pointer disabled:opacity-50`}
+              disabled={!userId || loadState !== 'ready' || saving}
+              className={primaryButton}
             >
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              {saving ? 'جارٍ الحفظ...' : 'حفظ الصلاحيات'}
+              {saving ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <Save className="size-4" />
+              )}
+              {saving ? 'جارٍ الحفظ…' : 'حفظ الصلاحيات'}
             </button>
           </div>
-        </section>
-
-        {/* زر تعيين مدير النظام السريع */}
-        <div className={`flex items-center justify-between gap-3 rounded-[20px] border p-4 ${appearanceClasses.accentBorder} ${appearanceClasses.accent}`}>
-          <div className="flex items-center gap-3">
-            <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${appearanceClasses.accent} shadow-sm`}>
-              <UserCog className="h-5 w-5" />
-            </div>
-            <div>
-              <h4 className={`text-xs font-extrabold ${theme.textHeading}`}>منح صلاحيات المدير الكاملة</h4>
-              <p className={`text-[length:calc(var(--app-font-size)*11/14)] ${appearanceClasses.accentText} mt-0.5`}>تفعيل هذا الخيار يجعل المستخدم مديراً للنظام ويمنحه كافة الصلاحيات وصلاحيات جميع المخازن تلقائياً.</p>
-            </div>
-          </div>
-          
-          <label className="relative inline-flex shrink-0 cursor-pointer items-center">
-            <input 
-              type="checkbox" 
-              checked={isAdmin} 
-              onChange={handleToggleAdmin}
-              aria-label="منح صلاحيات المدير الكاملة"
-              className="sr-only peer" 
-            />
-            <div className={`h-6 w-11 rounded-full ${theme.divider} ${appearanceClasses.switchTrack} after:absolute after:top-0.5 after:left-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-transform after:content-[''] peer-checked:after:translate-x-full`} />
-          </label>
         </div>
+      </header>
 
-        {/* حالة التحميل */}
-        {loading && (
-          <div className={`flex flex-col items-center justify-center py-16 ${theme.bgCard} rounded-[20px] border ${theme.borderCard}`}>
-            <Loader2 className={`h-8 w-8 animate-spin ${appearanceClasses.accentText} mb-2`} />
-            <p className={`text-xs font-bold ${theme.textSecondary}`}>جاري جلب الصلاحيات والمخازن من قاعدة البيانات...</p>
-          </div>
-        )}
+      {/* Feedback */}
+      {saveFeedback && (
+        <div
+          role={saveFeedback.error ? 'alert' : 'status'}
+          className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold ${
+            saveFeedback.error
+              ? 'bg-page-danger-soft text-page-danger'
+              : 'bg-page-success-soft text-page-success'
+          }`}
+        >
+          {saveFeedback.error ? (
+            <AlertCircle className="size-5 shrink-0" />
+          ) : (
+            <Check className="size-5 shrink-0" />
+          )}
+          {saveFeedback.message}
+        </div>
+      )}
 
-        {/* حالة الخطأ */}
-        {error && !loading && (
-          <div className={`flex items-center gap-3 p-4 border ${theme.danger} rounded-[20px] text-xs font-bold`}>
-            <AlertCircle className="h-5 w-5 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+      {/* Error / Loading */}
+      {loadFailed ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-page-danger-soft px-4 py-3 text-sm text-page-danger"
+        >
+          <span>
+            {userId
+              ? 'تعذّر تحميل الصلاحيات والمخازن.'
+              : 'تعذّر تحديد حساب المستخدم.'}
+          </span>
 
-        {!loading && !error && (
-          <div className="space-y-4">
-            
-            {/* قسم صلاحيات المخازن الجديد */}
-            <div className={`rounded-[20px] border ${theme.borderCard} ${theme.bgCard} p-5 shadow-sm`}>
-              <div className={`flex items-center justify-between border-b ${theme.border} pb-4 mb-4`}>
-                <h3 className={`text-sm font-extrabold ${theme.textPrimary} flex items-center gap-2`}>
-                  <Warehouse className={`h-4 w-4 ${appearanceClasses.accentText}`} />
-                  صلاحيات المخازن المتاحة ({warehousesList.length})
-                </h3>
-                <button
-                  type="button"
-                  onClick={toggleAllWarehouses}
-                  className={`text-xs font-bold ${appearanceClasses.accentText} hover:underline transition cursor-pointer`}
-                >
-                  {isAllWarehousesSelected ? 'إلغاء تحديد كل المخازن' : 'تحديد كل المخازن'}
-                </button>
+          {userId && (
+            <button
+              type="button"
+              className={secondaryButton}
+              onClick={() => {
+                setLoadState('loading');
+                setLoadAttempt((attempt) => attempt + 1);
+              }}
+            >
+              إعادة المحاولة
+            </button>
+          )}
+        </div>
+      ) : loadState === 'loading' ? (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-3 rounded-3xl border border-page-border bg-page-panel py-16 text-sm text-page-muted"
+        >
+          <Loader2 className="size-5 animate-spin text-page-accent-text" />
+          جارٍ تحميل الصلاحيات والمخازن…
+        </div>
+      ) : (
+        <>
+          {/* Summary cards */}
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              icon={LayoutGrid}
+              label="أقسام الصلاحيات"
+              value={groups.length}
+              hint="الأقسام المنظمة في الصفحة"
+            />
+            <StatCard
+              icon={CheckSquare}
+              label="الصلاحيات المحددة"
+              value={`${selectedPermissionsCount}/${permissions.length}`}
+              hint="إجمالي صلاحيات النظام"
+            />
+            <StatCard
+              icon={Warehouse}
+              label="المخازن المسموحة"
+              value={`${selectedWarehousesCount}/${warehouseOptions.length}`}
+              hint="الوصول إلى المخازن"
+            />
+            <StatCard
+              icon={ShieldCheck}
+              label="وضع الحساب"
+              value={isAdmin ? 'مدير' : 'مخصص'}
+              hint={isAdmin ? 'صلاحيات كاملة' : 'تخصيص يدوي'}
+            />
+          </section>
+
+          {/* Admin switch */}
+          <label className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-page-border bg-page-panel p-4 shadow-sm sm:px-5">
+            <span className="min-w-0">
+              <span className="block text-sm font-extrabold text-page-primary">
+                مدير النظام
+              </span>
+              <span className="mt-1 block text-xs leading-6 text-page-muted">
+                عند التفعيل يحصل المستخدم على كامل صلاحيات النظام والوصول إلى جميع
+                المخازن. عند الإيقاف يمكنك تحديد الصلاحيات يدوياً حسب الأقسام.
+              </span>
+            </span>
+
+            <span className="inline-flex items-center gap-3">
+              <span
+                className={`rounded-xl px-3 py-1 text-xs font-bold ${
+                  isAdmin
+                    ? 'bg-page-success-soft text-page-success'
+                    : 'bg-page-subtle text-page-secondary'
+                }`}
+              >
+                {isAdmin ? 'مفعّل' : 'مخصص'}
+              </span>
+
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="مدير النظام"
+                checked={isAdmin}
+                disabled={saving}
+                onChange={(event) => {
+                  setIsAdmin(event.target.checked);
+                  setSaveFeedback(null);
+                }}
+                className="peer sr-only"
+              />
+
+              <span
+                aria-hidden="true"
+                className="relative block h-6 w-11 shrink-0 rounded-full border border-page-border bg-page-muted/40 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:border-page-accent peer-checked:bg-page-accent peer-checked:after:translate-x-5 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-page-accent"
+              />
+            </span>
+          </label>
+
+          {/* Main layout */}
+          <div className="grid items-start gap-4 xl:grid-cols-[18rem_minmax(0,1fr)]">
+            {/* Tabs / Groups */}
+            <nav className="rounded-3xl border border-page-border bg-page-panel p-3 shadow-sm xl:sticky xl:top-4">
+              <div className="mb-3 px-1">
+                <h2 className="text-sm font-extrabold text-page-primary">
+                  أقسام الصلاحيات
+                </h2>
+                <p className="mt-1 text-xs text-page-muted">
+                  اختر القسم المطلوب لتخصيص الصلاحيات الخاصة به.
+                </p>
               </div>
 
-              {warehousesList.length === 0 ? (
-                <p className={`text-xs ${theme.textSecondary} py-4 text-center`}>لا توجد مخازن مضافة في النظام حالياً.</p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {warehousesList.map((wh) => {
-                    const isChecked = selectedWarehouses.includes(wh.warehouse_id);
-                    return (
-                      <div
-                        key={wh.warehouse_id}
-                        onClick={() => toggleWarehouse(wh.warehouse_id)}
-                        className={`flex items-center justify-between p-3.5 rounded-xl border transition cursor-pointer select-none ${
-                          isChecked ? appearanceClasses.selected : unselectedClasses
-                        }`}
-                      >
-                        <div className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold">{wh.warehouse_name}</span>
-                            {wh.is_main && (
-                              <span className={`rounded-full ${appearanceClasses.accent} text-[length:calc(var(--app-font-size)*9/14)] px-2 py-0.5 font-bold`}>رئيسي</span>
-                            )}
-                          </div>
-                          <span className={`text-[length:calc(var(--app-font-size)*10/14)] ${theme.textSecondary}`}>كود: {wh.code || 'بدون كود'}</span>
-                        </div>
-                        {isChecked ? (
-                          <CheckSquare className={`h-5 w-5 ${appearanceClasses.accentText} shrink-0`} />
-                        ) : (
-                          <Square className={`h-5 w-5 ${theme.textSecondary} shrink-0`} />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+              <div
+                role="tablist"
+                aria-label="أقسام الصلاحيات"
+                className="flex gap-2 overflow-x-auto p-1 xl:flex-col"
+              >
+                {groups.map((group, index) => {
+                  const Icon = group.icon;
+                  const active = group.id === activeGroup.id;
+                  const includesWarehouses = group.id === 'warehouses';
+                  const selectedCount =
+                    selectedIn(group.options, effectivePermissions) +
+                    (includesWarehouses
+                      ? selectedIn(warehouseOptions, effectiveWarehouses)
+                      : 0);
 
-            {/* شبكة صلاحيات النظام العامة */}
-            <div className={`rounded-[20px] border ${theme.borderCard} ${theme.bgCard} p-5 shadow-sm`}>
-              <div className={`flex items-center justify-between border-b ${theme.border} pb-4 mb-4`}>
-                <h3 className={`text-sm font-extrabold ${theme.textPrimary} flex items-center gap-2`}>
-                  <ShieldCheck className={`h-4 w-4 ${appearanceClasses.accentText}`} />
-                  الصلاحيات العامة المتاحة في النظام ({permissionsList.length})
-                </h3>
-                <button
-                  type="button"
-                  onClick={toggleAllPermissions}
-                  className={`text-xs font-bold ${appearanceClasses.accentText} hover:underline transition cursor-pointer`}
-                >
-                  {isAllPermissionsSelected ? 'إلغاء تحديد الكل' : 'تحديد الكل'}
-                </button>
-              </div>
+                  const total =
+                    group.options.length +
+                    (includesWarehouses ? warehouseOptions.length : 0);
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {permissionsList.map((perm) => {
-                  const isChecked = selectedPermissions.includes(perm.code);
                   return (
-                    <div
-                      key={perm.id}
-                      onClick={() => togglePermission(perm.code)}
-                      className={`flex items-center justify-between p-3.5 rounded-xl border transition cursor-pointer select-none ${
-                        isChecked ? appearanceClasses.selected : unselectedClasses
+                    <button
+                      key={group.id}
+                      id={`${id}-tab-${group.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-controls={active ? `${id}-panel` : undefined}
+                      tabIndex={active ? 0 : -1}
+                      onClick={() => setActiveGroupId(group.id)}
+                      onKeyDown={(event) => handleTabKey(event, index)}
+                      className={`flex min-h-[64px] shrink-0 items-center gap-3 rounded-2xl border px-3.5 py-3 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-accent xl:w-full ${
+                        active
+                          ? 'border-page-accent/30 bg-page-accent-soft text-page-accent-text'
+                          : 'border-transparent text-page-secondary hover:bg-page-hover'
                       }`}
                     >
-                      <div className="flex flex-col gap-0.5">
-                        <span className="text-xs font-bold">{perm.description || perm.code}</span>
-                        <span className={`text-[length:calc(var(--app-font-size)*10/14)] ${theme.textSecondary}`}>{perm.code}</span>
-                      </div>
-                      {isChecked ? (
-                        <CheckSquare className={`h-5 w-5 ${appearanceClasses.accentText} shrink-0`} />
-                      ) : (
-                        <Square className={`h-5 w-5 ${theme.textSecondary} shrink-0`} />
-                      )}
-                    </div>
+                      <span
+                        className={`grid size-10 place-items-center rounded-xl ${
+                          active ? 'bg-page-panel' : 'bg-page-subtle'
+                        }`}
+                      >
+                        <Icon className="size-5 shrink-0" />
+                      </span>
+
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-extrabold">
+                          {group.title}
+                        </span>
+                        <span className="mt-1 block text-[11px] text-page-muted">
+                          {selectedCount} من {total}
+                        </span>
+                      </span>
+
+                      <span
+                        dir="ltr"
+                        className="rounded-lg bg-page-panel px-2 py-1 text-[11px] font-bold tabular-nums"
+                      >
+                        {selectedCount}/{total}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
-            </div>
+            </nav>
 
+            {/* Main permission panel */}
+            <section
+              id={`${id}-panel`}
+              role="tabpanel"
+              aria-labelledby={`${id}-tab-${activeGroup.id}`}
+              tabIndex={0}
+              className="min-w-0 rounded-3xl border border-page-border bg-page-panel p-4 shadow-sm focus-visible:outline-2 focus-visible:outline-page-accent sm:p-5 lg:p-6"
+            >
+              <div className="mb-6 flex flex-wrap items-start justify-between gap-4 border-b border-page-border pb-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-11 place-items-center rounded-2xl bg-page-accent-soft text-page-accent-text">
+                      <activeGroup.icon className="size-5" />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-extrabold text-page-primary">
+                        {activeGroup.title}
+                      </h2>
+                      <p className="mt-1 text-sm text-page-muted">
+                        خصّص الصلاحيات الخاصة بهذا القسم بشكل منظم وواضح.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-page-subtle px-3 py-2 text-xs text-page-secondary">
+                  {activeGroup.id === 'warehouses'
+                    ? 'يشمل الوصول إلى المخازن وإجراءاتها'
+                    : 'يمكنك تحديد صلاحيات هذا القسم فقط'}
+                </div>
+              </div>
+
+              <div
+                className={`grid gap-6 ${
+                  activeGroup.id === 'warehouses' && activeGroup.options.length > 0
+                    ? '2xl:grid-cols-[0.95fr_1.05fr]'
+                    : ''
+                }`}
+              >
+                {activeGroup.id === 'warehouses' && (
+                  <div className="rounded-2xl border border-page-border bg-page-panel p-4">
+                    <PermissionList
+                      title="المخازن المسموح بالوصول إليها"
+                      options={warehouseOptions}
+                      selected={effectiveWarehouses}
+                      disabled={isAdmin || saving}
+                      onChange={(next) => {
+                        setSelectedWarehouses(next);
+                        setSaveFeedback(null);
+                      }}
+                      emptyMessage="لا توجد مخازن مضافة حالياً."
+                    />
+                  </div>
+                )}
+
+                {activeGroup.options.length > 0 && (
+                  <div className="rounded-2xl border border-page-border bg-page-panel p-4">
+                    <PermissionList
+                      title={
+                        activeGroup.id === 'warehouses'
+                          ? 'إجراءات المخازن'
+                          : 'الصلاحيات المتاحة'
+                      }
+                      options={activeGroup.options}
+                      selected={effectivePermissions}
+                      disabled={isAdmin || saving}
+                      onChange={(next) => {
+                        setSelectedPermissions(next);
+                        setSaveFeedback(null);
+                      }}
+                      emptyMessage="لا توجد صلاحيات متاحة في هذا القسم."
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
           </div>
-        )}
-
-      </div>
+        </>
+      )}
     </div>
   );
 }

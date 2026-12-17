@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X, Loader2, Copy, History, Trash2, Plus } from 'lucide-react';
+import { hasPermission } from '../../../utils/permissionHelper';
 
 const PAGE_STEP = 25;
 const fmt = (v) => Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
@@ -245,26 +246,28 @@ export default function UnifiedSalesHistoryModal({
                       </td>
                       <td>
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={!!restoringId || !canRestore}
-                            onClick={() => onSelectSale(s)}
-                            title={
-                              s.sale_source === 'sales_list'
-                                ? 'فتح القائمة في الصفحة بتفاصيلها لتعديلها أو حذفها'
-                                : 'نسخ مواد فاتورة الكاشير كقائمة بيع جديدة'
-                            }
-                            className="flex h-8 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
-                          >
-                            {String(restoringId) === String(s.id) ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                            {s.sale_source === 'sales_list' ? 'استدعاء / تعديل' : 'نسخ كقائمة'}
-                          </button>
+                        {hasPermission('EDIT_SALE') && (
+  <button
+    type="button"
+    disabled={!!restoringId || !canRestore}
+    onClick={() => onSelectSale(s)}
+    title={
+      s.sale_source === 'sales_list'
+        ? 'فتح القائمة في الصفحة بتفاصيلها لتعديلها أو حذفها'
+        : 'نسخ مواد فاتورة الكاشير كقائمة بيع جديدة'
+    }
+    className="flex h-8 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-xs font-bold text-teal-800 hover:bg-teal-100 disabled:opacity-50"
+  >
+    {String(restoringId) === String(s.id) ? (
+      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+    ) : (
+      <Copy className="h-3.5 w-3.5" />
+    )}
+    {s.sale_source === 'sales_list' ? 'استدعاء / تعديل' : 'نسخ كقائمة'}
+  </button>
+)}
 
-                          {s.sale_source === 'sales_list' && (
+                          {hasPermission('DELETE_SALE') && s.sale_source === 'sales_list' && (
                             <button
                               type="button"
                               disabled={!!restoringId || !onDeleteSale}

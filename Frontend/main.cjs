@@ -13,6 +13,8 @@ let backendUrl;
 let quitting = false;
 let updates;
 
+
+
 function startBackend() {
   const dataDir = path.join(app.getPath('appData'), 'Axon POS', 'backend');
   const logPath = path.join(app.getPath('userData'), 'backend', 'backend.log');
@@ -112,6 +114,7 @@ function createWindow() {
     height: 720,
     frame: false,
     backgroundColor: '#090d16',
+    icon: path.join(__dirname, 'public', 'img', 'AxonPOS.ico'),
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
