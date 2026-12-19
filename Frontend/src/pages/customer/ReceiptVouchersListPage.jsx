@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import { customerSelectStyles, selectTheme } from '../constants/selectTheme';
 import Select from 'react-select';
@@ -90,51 +91,45 @@ export default function ReceiptVouchersListPage({ onOpenNewVoucher }) {
   });
   const [savingEdit, setSavingEdit] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    setCustomersLoading(true);
-    getCustomers()
-      .then((res) => {
-        if (!active) return;
-        const list = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.customers)
-          ? res.customers
-          : Array.isArray(res?.data?.customers)
-          ? res.data.customers
-          : [];
-        setCustomers(list.filter((c) => Number(c.id) !== 1));
-      })
-      .finally(() => {
-        if (active) setCustomersLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+  usePageData(async (current, background) => {
+    if (!background) setCustomersLoading(true);
+    try {
+      const res = await getCustomers();
+      if (!current()) return;
+      const list = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.customers)
+        ? res.customers
+        : Array.isArray(res?.data?.customers)
+        ? res.data.customers
+        : [];
+      setCustomers(list.filter((c) => Number(c.id) !== 1));
+    } finally {
+      if (current()) setCustomersLoading(false);
+    }
   }, []);
 
-  const loadVouchers = useCallback(async () => {
-    setLoading(true);
+  const loadVouchers = usePageData(async (current, background) => {
+    if (!background) setLoading(true);
     try {
       const res = await getReceiptVouchers({
         customerId: filterCustomerId,
         from: filterFrom,
         to: filterTo,
       });
+      if (!current()) return;
       setVouchers(Array.isArray(res?.vouchers) ? res.vouchers : []);
       setTotalCollected(Number(res?.total_collected ?? 0));
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       console.error('فشل جلب السندات:', err);
       setVouchers([]);
       setTotalCollected(0);
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [filterCustomerId, filterFrom, filterTo]);
-
-  useEffect(() => {
-    loadVouchers();
-  }, [loadVouchers]);
 
   const customerOptions = useMemo(
     () =>

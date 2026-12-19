@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import {
@@ -78,12 +79,13 @@ export default function UnitsPage() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const fetchUnitsData = async () => {
+  const fetchUnitsData = usePageData(async (current, background) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       setError('');
 
       const response = await getUnits();
+      if (!current()) return;
 
       if (response?.success === false) {
         throw new Error(response.message || 'تعذر تحميل قائمة الوحدات.');
@@ -97,16 +99,14 @@ export default function UnitsPage() {
 
       setUnits(list);
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       const message = err.message || 'فشل تحميل قائمة الوحدات.';
       setError(message);
       showToast(message, 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchUnitsData();
   }, []);
 
   const filteredUnits = useMemo(() => {

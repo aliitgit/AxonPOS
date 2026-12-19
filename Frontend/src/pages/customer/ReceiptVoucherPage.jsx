@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import { customerSelectStyles, selectTheme } from '../constants/selectTheme';
 import Select from 'react-select';
@@ -72,53 +73,43 @@ export default function ReceiptVoucherPage({ onOpenVouchersList }) {
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
-  useEffect(() => {
-    let active = true;
-    setCustomersLoading(true);
-    getCustomers()
-      .then((res) => {
-        if (!active) return;
-        const list = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.customers)
-          ? res.customers
-          : Array.isArray(res?.data?.customers)
-          ? res.data.customers
-          : [];
-        setCustomers(list.filter((c) => Number(c.id) !== 1));
-      })
-      .catch((err) => {
-        console.error('فشل جلب الزبائن:', err);
-      })
-      .finally(() => {
-        if (active) setCustomersLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+  usePageData(async (current, background) => {
+    if (!background) setCustomersLoading(true);
+    try {
+      const res = await getCustomers();
+      if (!current()) return;
+      const list = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.customers)
+        ? res.customers
+        : Array.isArray(res?.data?.customers)
+        ? res.data.customers
+        : [];
+      setCustomers(list.filter((c) => Number(c.id) !== 1));
+    } finally {
+      if (current()) setCustomersLoading(false);
+    }
   }, []);
 
-  const fetchCustomerCurrentBalance = useCallback(async (custId) => {
+  const fetchCustomerCurrentBalance = usePageData(async (current, background, custId = selectedCustomerId) => {
     if (!custId) {
+      setLoadingBalance(false);
       setCurrentBalance(0);
       return;
     }
-    setLoadingBalance(true);
+    if (!background) setLoadingBalance(true);
     try {
       const res = await getCustomerBalance(custId);
+      if (!current()) return;
       const bal = Number(res?.balance?.current_balance ?? res?.current_balance ?? 0);
       setCurrentBalance(Number.isFinite(bal) ? bal : 0);
-    } catch {
-      setCurrentBalance(0);
+    } catch (error) {
+      if (background) throw error;
+      if (current()) setCurrentBalance(0);
     } finally {
-      setLoadingBalance(false);
+      if (current()) setLoadingBalance(false);
     }
-  }, []);
-
-  useEffect(() => {
-    fetchCustomerCurrentBalance(selectedCustomerId);
-  }, [selectedCustomerId, fetchCustomerCurrentBalance]);
+  }, [selectedCustomerId]);
 
   const customerOptions = useMemo(
     () =>

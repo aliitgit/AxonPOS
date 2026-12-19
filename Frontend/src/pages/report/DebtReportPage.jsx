@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import {
   Wallet,
   Search,
@@ -111,21 +112,11 @@ export default function DebtsReportPage() {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerEntries, setLedgerEntries] = useState([]);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await apiRequest('/api/reports/debts?mode=filters', { method: 'GET' });
-        if (!active) return;
-        if (Array.isArray(res?.customers)) setCustomers(res.customers);
-        if (Array.isArray(res?.users)) setUsers(res.users);
-      } catch {
-        // تجاهل بهدوء في حال تعذر جلب القوائم
-      }
-    })();
-    return () => {
-      active = false;
-    };
+  usePageData(async (current) => {
+    const res = await apiRequest('/api/reports/debts?mode=filters', { method: 'GET' });
+    if (!current()) return;
+    if (Array.isArray(res?.customers)) setCustomers(res.customers);
+    if (Array.isArray(res?.users)) setUsers(res.users);
   }, []);
 
   const handlePresetChange = (presetId) => {
@@ -137,8 +128,8 @@ export default function DebtsReportPage() {
     }
   };
 
-  const loadReport = useCallback(async () => {
-    setLoading(true);
+  const loadReport = usePageData(async (current, background) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams();
@@ -164,6 +155,7 @@ export default function DebtsReportPage() {
       const res = await apiRequest(`/api/reports/debts?${params.toString()}`, {
         method: 'GET',
       });
+      if (!current()) return;
       setItems(Array.isArray(res?.items) ? res.items : []);
       if (res?.summary) {
         setSummary({
@@ -176,53 +168,47 @@ export default function DebtsReportPage() {
         });
       }
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       setError(err?.message || 'تعذر جلب كشف المديونية.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [datePreset, fromDate, toDate, selectedCustomerId, selectedUserId, statusFilter, minDebt]);
 
-  useEffect(() => {
-    loadReport();
-  }, [loadReport]);
-
-  useEffect(() => {
+  usePageData(async (current, background) => {
     if (!selectedCustomerId || selectedCustomerId === 'all') {
       setLedgerEntries([]);
+      setLedgerLoading(false);
       return;
     }
-    let active = true;
-    (async () => {
-      setLedgerLoading(true);
-      try {
-        const params = new URLSearchParams();
-        params.set('mode', 'customer_ledger');
-        params.set('customer_id', String(selectedCustomerId));
-        if (datePreset === 'all_time') {
-          params.set('all_time', '1');
-        } else {
-          if (fromDate) params.set('from', fromDate);
-          if (toDate) params.set('to', toDate);
-        }
-        if (selectedUserId && selectedUserId !== 'all') {
-          params.set('user_id', String(selectedUserId));
-        }
-
-        const res = await apiRequest(`/api/reports/debts?${params.toString()}`, {
-          method: 'GET',
-        });
-        if (active) {
-          setLedgerEntries(Array.isArray(res?.ledger) ? res.ledger : []);
-        }
-      } catch {
-        if (active) setLedgerEntries([]);
-      } finally {
-        if (active) setLedgerLoading(false);
+    if (!background) setLedgerLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.set('mode', 'customer_ledger');
+      params.set('customer_id', String(selectedCustomerId));
+      if (datePreset === 'all_time') {
+        params.set('all_time', '1');
+      } else {
+        if (fromDate) params.set('from', fromDate);
+        if (toDate) params.set('to', toDate);
       }
-    })();
-    return () => {
-      active = false;
-    };
+      if (selectedUserId && selectedUserId !== 'all') {
+        params.set('user_id', String(selectedUserId));
+      }
+
+      const res = await apiRequest(`/api/reports/debts?${params.toString()}`, {
+        method: 'GET',
+      });
+      if (current()) {
+        setLedgerEntries(Array.isArray(res?.ledger) ? res.ledger : []);
+      }
+    } catch (error) {
+      if (background) throw error;
+      if (current()) setLedgerEntries([]);
+    } finally {
+      if (current()) setLedgerLoading(false);
+    }
   }, [selectedCustomerId, datePreset, fromDate, toDate, selectedUserId]);
 
   const filteredItems = useMemo(() => {

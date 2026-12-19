@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import {
   Tags,
@@ -47,7 +48,7 @@ const getNextSortOrder = (categories) => {
   return highestOrder + 1;
 };
 
-export default function CategoriesPage() {
+export default function CategoriesPage({ onItemLookupDone }) {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -56,21 +57,25 @@ export default function CategoriesPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [toast, setToast] = useState(null);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(onItemLookupDone));
   const [editingCategory, setEditingCategory] = useState(null);
-  const [formData, setFormData] = useState(initialFormData);
+  const [formData, setFormData] = useState(() =>
+    onItemLookupDone ? { ...initialFormData, sort_order: null } : initialFormData
+  );
+  const sortOrder = formData.sort_order ?? getNextSortOrder(categories);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     window.setTimeout(() => setToast(null), 3500);
   };
 
-  const fetchCategoriesData = async () => {
+  const fetchCategoriesData = usePageData(async (current, background) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       setError('');
 
       const response = await getCategories();
+      if (!current()) return;
       if (response?.success === false) {
         throw new Error(response.message || 'تعذر تحميل قائمة الأصناف.');
       }
@@ -83,16 +88,14 @@ export default function CategoriesPage() {
 
       setCategories(list);
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       const message = err?.message || 'فشل تحميل قائمة الأصناف.';
       setError(message);
       showToast(message, 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchCategoriesData();
   }, []);
 
   const favoriteCount = categories.filter((category) =>
@@ -139,6 +142,7 @@ export default function CategoriesPage() {
 
   const handleCloseModal = () => {
     if (saving) return;
+    if (onItemLookupDone) return onItemLookupDone();
     setIsModalOpen(false);
     setEditingCategory(null);
   };
@@ -156,7 +160,7 @@ export default function CategoriesPage() {
     const payload = {
       ...formData,
       name: cleanName,
-      sort_order: Number(formData.sort_order) || 0,
+      sort_order: Number(sortOrder) || 0,
       is_favorite: Boolean(formData.is_favorite),
       is_active: Boolean(formData.is_active),
     };
@@ -167,7 +171,14 @@ export default function CategoriesPage() {
         await updateCategory(editingCategory, payload);
         showToast('تم تحديث بيانات الصنف بنجاح.');
       } else {
-        await createCategory(payload);
+        const result = await createCategory(payload);
+        if (!result?.id || result.success === false) {
+          throw new Error(result?.message || 'تعذر تأكيد الإضافة.');
+        }
+        if (onItemLookupDone) {
+          onItemLookupDone({ ...payload, id: result.id });
+          return;
+        }
         showToast('تمت إضافة الصنف الجديد بنجاح.');
       }
 
@@ -605,7 +616,7 @@ export default function CategoriesPage() {
                     <input
                       type="number"
                       min="0"
-                      value={formData.sort_order}
+                      value={sortOrder}
                       onChange={(event) =>
                         setFormData({
                           ...formData,

@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useRef, useId, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -241,18 +242,17 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
   const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState(null);
 
-  useEffect(() => {
+  const edited = useRef(false);
+  usePageData(async (current, background) => {
     if (!userId) return;
 
-    let current = true;
-
-    Promise.all([
+    await Promise.all([
       getPermissions(),
       getUserWarehouses(userId),
       initialAdmin ? null : getUserPermissions(userId),
     ])
       .then(([permissionResponse, warehouseResponse, userResponse]) => {
-        if (!current) return;
+        if (!current()) return;
 
         const permissionRows = permissionResponse?.permissions ?? permissionResponse;
         const warehouseRows = warehouseResponse?.warehouses ?? warehouseResponse;
@@ -270,6 +270,7 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
 
         setPermissions(permissionRows);
         setWarehouses(warehouseRows);
+        if (background && edited.current) return;
         setSelectedPermissions(currentPermissions);
         setSelectedWarehouses(
           initialAdmin
@@ -280,13 +281,11 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
         );
         setLoadState('ready');
       })
-      .catch(() => {
-        if (current) setLoadState('error');
+      .catch((error) => {
+        if (!current()) return;
+        if (background) throw error;
+        setLoadState('error');
       });
-
-    return () => {
-      current = false;
-    };
   }, [userId, initialAdmin, loadAttempt]);
 
   const warehouseOptions = warehouses.map((warehouse) => ({
@@ -547,6 +546,7 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
                 checked={isAdmin}
                 disabled={saving}
                 onChange={(event) => {
+                  edited.current = true;
                   setIsAdmin(event.target.checked);
                   setSaveFeedback(null);
                 }}
@@ -685,6 +685,7 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
                       selected={effectiveWarehouses}
                       disabled={isAdmin || saving}
                       onChange={(next) => {
+                        edited.current = true;
                         setSelectedWarehouses(next);
                         setSaveFeedback(null);
                       }}
@@ -705,6 +706,7 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
                       selected={effectivePermissions}
                       disabled={isAdmin || saving}
                       onChange={(next) => {
+                        edited.current = true;
                         setSelectedPermissions(next);
                         setSaveFeedback(null);
                       }}

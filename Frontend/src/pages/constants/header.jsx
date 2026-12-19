@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { RotateCw, Sun, Moon, X, Minus, Square, LogOut, ShieldAlert, Database } from 'lucide-react';
+import RefreshButton from './RefreshButton';
+import { Sun, Moon, X, Minus, Square, LogOut, ShieldAlert, Database } from 'lucide-react';
 import { useTheme } from './ThemeContext';
 import { clearStoredUser, getStoredUser } from '../../api/session';
 import { getSystemSettings, runBackupNow } from '../../api/settings/systemSettingsApi';
@@ -59,7 +60,7 @@ const EXIT_INITIAL = {
   info: null, // { path, lastAt, loadFailed }
 };
 
-export default function Header() {
+export default function Header({ activeTab }) {
   const [time, setTime] = useState('');
   const [date, setDate] = useState('');
   const { theme, currentThemeKey, toggleTheme, updateAppearance } = useTheme();
@@ -180,16 +181,11 @@ export default function Header() {
 
   const isDark = currentThemeKey === 'dark';
 
-  const [isRefreshing, setIsRefreshing] = useState(false);
-
-  const handleRefreshData = () => {
-    if (isRefreshing) return; // منع الضغط المتكرر أثناء الدوران
-    setIsRefreshing(true);
-
-    // الانتظار لمدة 3 ثوانٍ (3000 ملي ثانية) ثم عمل إعادة تحميل شاملة للنظام
-    setTimeout(() => {
-      window.location.reload();
-    }, 3000);
+  const refreshHome = async () => {
+    const { settings } = unwrap(await getSystemSettings());
+    if (!settings) throw new Error('تعذر تحديث إعدادات النظام');
+    setBrand({ logo: settings.logo_data || '', name: settings.project_name || '' });
+    updateAppearance(settings);
   };
 
   const handleLogout = () => {
@@ -272,15 +268,9 @@ export default function Header() {
 
           <div className="h-5 w-[1px] bg-white/10 mx-1"></div>
 
-          {/* زر التحديث */}
-          <button
-            onClick={handleRefreshData}
-            disabled={isRefreshing}
-            className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white flex items-center justify-center transition shadow-sm active:scale-95"
-            title="إعادة تشغيل النظام بالكامل"
-          >
-            <RotateCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-indigo-400' : ''}`} />
-          </button>
+          {activeTab !== 'pos' && (
+            <RefreshButton key={activeTab} onRefresh={activeTab === 'home' ? refreshHome : undefined} />
+          )}
 
           {/* زر تبديل الثيم */}
           <button

@@ -13,6 +13,13 @@ export async function updateSystemSettings(payload) {
   });
 }
 
+export async function updateSystemAppearance(appearance) {
+  return apiRequest(`${SETTINGS_ENDPOINT}/appearance`, {
+    method: 'PUT',
+    body: appearance,
+  });
+}
+
 export async function pickBackupFolder(initialPath = '') {
   const qs = initialPath
     ? `?initial_path=${encodeURIComponent(String(initialPath))}`

@@ -535,6 +535,7 @@ func SetupRoutes(db *sql.DB) http.Handler {
 			http.Error(w, "طريقة غير مسموحة", http.StatusMethodNotAllowed)
 		}
 	}))
+	mux.HandleFunc("/api/settings/appearance", requireAuth(handlers.UpdateSystemAppearanceHandler(db)))
 	mux.HandleFunc("/api/settings/pick-folder", requireAuth(handlers.PickBackupFolderHandler()))
 	mux.HandleFunc("/api/settings/backup-now", requireAuth(handlers.BackupNowHandler(db)))
 	mux.HandleFunc("/api/health", handlers.HealthHandler(db))

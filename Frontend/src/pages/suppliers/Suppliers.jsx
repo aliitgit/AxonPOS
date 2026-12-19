@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
@@ -49,7 +50,7 @@ const getInitials = (name = '') => {
   return chars.join('');
 };
 
-export default function SuppliersPage() {
+export default function SuppliersPage({ onItemLookupDone }) {
   const { theme, currentThemeKey } = useTheme();
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -59,7 +60,7 @@ export default function SuppliersPage() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(onItemLookupDone));
   const [editingSupplier, setEditingSupplier] = useState(null);
   const [formData, setFormData] = useState(initialFormData);
 
@@ -74,12 +75,13 @@ export default function SuppliersPage() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const fetchSuppliersData = async () => {
+  const fetchSuppliersData = usePageData(async (current, background) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       setError('');
 
       const response = await getSuppliers();
+      if (!current()) return;
 
       if (response?.success === false) {
         throw new Error(response.message || 'تعذر تحميل قائمة الموردين.');
@@ -93,16 +95,14 @@ export default function SuppliersPage() {
 
       setSuppliers(list);
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       const message = err.message || 'فشل تحميل قائمة الموردين.';
       setError(message);
       showToast(message, 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchSuppliersData();
   }, []);
 
   const activeSuppliersCount = suppliers.filter((supplier) =>
@@ -140,6 +140,7 @@ export default function SuppliersPage() {
 
   const handleCloseModal = () => {
     if (saving) return;
+    if (onItemLookupDone) return onItemLookupDone();
     setIsModalOpen(false);
     setEditingSupplier(null);
   };
@@ -168,7 +169,14 @@ export default function SuppliersPage() {
         await updateSupplier(editingSupplier, payload);
         showToast('تم تحديث بيانات المورد بنجاح.');
       } else {
-        await createSupplier(payload);
+        const result = await createSupplier(payload);
+        if (!result?.id || result.success === false) {
+          throw new Error(result?.message || 'تعذر تأكيد الإضافة.');
+        }
+        if (onItemLookupDone) {
+          onItemLookupDone({ ...payload, id: result.id });
+          return;
+        }
         showToast('تمت إضافة المورد الجديد بنجاح.');
       }
 

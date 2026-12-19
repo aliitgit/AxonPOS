@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import {
   Users,
@@ -92,11 +93,12 @@ const [savingBalance, setSavingBalance] = useState(false);
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadCustomers = useCallback(async (preferredId = null) => {
-    setLoading(true);
+  const loadCustomers = usePageData(async (current, background, preferredId = null) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const res = await getCustomers();
+      if (!current()) return;
       const list = Array.isArray(res)
         ? res
         : Array.isArray(res?.customers)
@@ -115,66 +117,65 @@ const [savingBalance, setSavingBalance] = useState(false);
         return activeList.length > 0 ? Number(activeList[0].id) : null;
       });
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       setError(err?.message || 'تعذر جلب قائمة العملاء.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    loadCustomers();
-  }, [loadCustomers]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => Number(c.id) === Number(selectedCustomerId)) || null,
     [customers, selectedCustomerId]
   );
 
-  // مزامنة حقول المربع الجانبي عند تغيير الزبون المحدد
+  // عند تحديث القائمة نحدّث الحقول التي لم يغيّرها المستخدم فقط.
+  const previousCustomer = useRef(null);
   useEffect(() => {
+    const previous = previousCustomer.current;
+    previousCustomer.current = selectedCustomer;
+    setSideForm((draft) => {
+      if (!selectedCustomer) return EMPTY_FORM;
+      const next = {};
+      for (const key of Object.keys(EMPTY_FORM)) {
+        const value = (customer) => key === 'is_permanent' ? Boolean(customer[key]) : customer[key] || '';
+        next[key] = previous && previous.id === selectedCustomer.id && draft[key] !== value(previous)
+          ? draft[key]
+          : value(selectedCustomer);
+      }
+      return next;
+    });
+  }, [selectedCustomer]);
+
+  usePageData(async (current, background) => {
     if (!selectedCustomer) {
-      setSideForm(EMPTY_FORM);
       setBalanceInput('0');
       setCurrentBalance(0);
       setOpeningUpdatedAt(null);
+      setLoadingBalance(false);
       return;
     }
-
-    setSideForm({
-      name: selectedCustomer.name || '',
-      phone: selectedCustomer.phone || '',
-      address: selectedCustomer.address || '',
-      is_permanent: Boolean(selectedCustomer.is_permanent),
-    });
-
-    let active = true;
-    setLoadingBalance(true);
-getCustomerBalance(selectedCustomer.id)
-  .then((res) => {
-    if (!active) return;
-    const balObj = res?.balance ?? res ?? {};
-    const currVal = Number(balObj.current_balance ?? balObj.currentBalance ?? 0);
-    const updatedAt = balObj.updated_opening_at ?? balObj.updatedOpeningAt ?? null;
-
-    const safeCurr = Number.isFinite(currVal) ? currVal : 0;
-    setCurrentBalance(safeCurr);
-    setBalanceInput(String(safeCurr));
-    setOpeningUpdatedAt(updatedAt);
-  })
-  .catch(() => {
-    if (!active) return;
-    setCurrentBalance(0);
-    setBalanceInput('0');
-    setOpeningUpdatedAt(null);
-  })
-  .finally(() => {
-    if (active) setLoadingBalance(false);
-  });
-
-    return () => {
-      active = false;
-    };
-  }, [selectedCustomer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!background) setLoadingBalance(true);
+    try {
+      const res = await getCustomerBalance(selectedCustomer.id);
+      if (!current()) return;
+      const balance = res?.balance ?? res ?? {};
+      const amount = Number(balance.current_balance ?? balance.currentBalance ?? 0);
+      const safe = Number.isFinite(amount) ? amount : 0;
+      setCurrentBalance(safe);
+      setBalanceInput((draft) => background && draft !== String(currentBalance) ? draft : String(safe));
+      setOpeningUpdatedAt(balance.updated_opening_at ?? balance.updatedOpeningAt ?? null);
+    } catch (error) {
+      if (!current()) return;
+      if (background) throw error;
+      setCurrentBalance(0);
+      setBalanceInput('0');
+      setOpeningUpdatedAt(null);
+    } finally {
+      if (current()) setLoadingBalance(false);
+    }
+  }, [selectedCustomer?.id]);
 
   const stats = useMemo(() => {
     const total = customers.length;

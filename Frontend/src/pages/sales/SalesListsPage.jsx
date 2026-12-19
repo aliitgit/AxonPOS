@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, {
   useCallback,
   useEffect,
@@ -319,116 +320,112 @@ export default function SalesListsPage({
     saved,
   ]);
 
-  useEffect(() => {
-    let active = true;
-    setLoadingInit(true);
-    setInitError('');
+  usePageData(async (current, background) => {
+    if (!background) {
+      setLoadingInit(true);
+      setInitError('');
+    }
+    try {
+      const isAllWarehouses = isAdmin && selectedWarehouseId === 'all';
+      const itemsUrl =
+        selectedWarehouseId && !isAllWarehouses
+          ? `/api/items?active=1&warehouse_id=${encodeURIComponent(String(selectedWarehouseId))}`
+          : '/api/items?active=1';
 
-    (async () => {
-      try {
-        const isAllWarehouses = isAdmin && selectedWarehouseId === 'all';
-        const itemsUrl =
-          selectedWarehouseId && !isAllWarehouses
-            ? `/api/items?active=1&warehouse_id=${encodeURIComponent(String(selectedWarehouseId))}`
-            : '/api/items?active=1';
+      const [w, c, i] = await Promise.all([
+        getWarehouses(),
+        apiRequest('/api/customers', { method: 'GET' }),
+        apiRequest(itemsUrl, { method: 'GET' }),
+      ]);
+      if (!current()) return;
 
-        const [w, c, i] = await Promise.all([
-          getWarehouses(),
-          apiRequest('/api/customers', { method: 'GET' }),
-          apiRequest(itemsUrl, { method: 'GET' }),
-        ]);
-        if (!active) return;
-
-        for (const res of [w, c, i]) {
-          if (unwrap(res)?.success === false) {
-            throw new Error(unwrap(res).message || 'تعذر تحميل البيانات');
-          }
+      for (const res of [w, c, i]) {
+        if (unwrap(res)?.success === false) {
+          throw new Error(unwrap(res).message || 'تعذر تحميل البيانات');
         }
+      }
 
-        const wh = extractList(w, 'warehouses');
-        setWarehouses(wh);
-        setCustomers(extractList(c, 'customers'));
+      const wh = extractList(w, 'warehouses');
+      setWarehouses(wh);
+      setCustomers(extractList(c, 'customers'));
 
-        const activeWhId =
-          selectedWarehouseId && (isAllWarehouses || wh.some((v) => same(idOf(v), selectedWarehouseId)))
-            ? selectedWarehouseId
-            : String(idOf(wh.find((v) => v.is_main || v.IsMain) || wh[0]) ?? '');
+      const activeWhId =
+        selectedWarehouseId && (isAllWarehouses || wh.some((v) => same(idOf(v), selectedWarehouseId)))
+          ? selectedWarehouseId
+          : String(idOf(wh.find((v) => v.is_main || v.IsMain) || wh[0]) ?? '');
 
-        if (activeWhId !== selectedWarehouseId) {
-          setSelectedWarehouseId(activeWhId);
-        }
+      if (activeWhId !== selectedWarehouseId) {
+        setSelectedWarehouseId(activeWhId);
+      }
 
-        const rawItems = extractList(i, 'items');
-        const whMap = new Map(wh.map((v) => [String(idOf(v)), v.name ?? v.Name ?? '']));
+      const rawItems = extractList(i, 'items');
+      const whMap = new Map(wh.map((v) => [String(idOf(v)), v.name ?? v.Name ?? '']));
 
-        if (!activeWhId) {
-          setCatalogItems([]);
-        } else if (isAdmin && activeWhId === 'all') {
-          const expanded = [];
-          for (const item of rawItems) {
-            if (Array.isArray(item.warehouse_stocks) && item.warehouse_stocks.length) {
-              for (const s of item.warehouse_stocks) {
-                const wId = Number(s.warehouse_id ?? s.WarehouseID ?? 0);
-                if (!wId) continue;
-                expanded.push({
-                  ...item,
-                  warehouse_id: wId,
-                  warehouse_name: s.warehouse_name ?? whMap.get(String(wId)) ?? '',
-                  quantity: s.current_quantity ?? s.quantity ?? s.stock_quantity ?? 0,
-                });
-              }
-            } else {
-              const wId = Number(item.warehouse_id ?? idOf(wh[0]) ?? 0);
+      if (!activeWhId) {
+        setCatalogItems([]);
+      } else if (isAdmin && activeWhId === 'all') {
+        const expanded = [];
+        for (const item of rawItems) {
+          if (Array.isArray(item.warehouse_stocks) && item.warehouse_stocks.length) {
+            for (const s of item.warehouse_stocks) {
+              const wId = Number(s.warehouse_id ?? s.WarehouseID ?? 0);
+              if (!wId) continue;
               expanded.push({
                 ...item,
                 warehouse_id: wId,
-                warehouse_name: item.warehouse_name ?? whMap.get(String(wId)) ?? '',
+                warehouse_name: s.warehouse_name ?? whMap.get(String(wId)) ?? '',
+                quantity: s.current_quantity ?? s.quantity ?? s.stock_quantity ?? 0,
               });
             }
+          } else {
+            const wId = Number(item.warehouse_id ?? idOf(wh[0]) ?? 0);
+            expanded.push({
+              ...item,
+              warehouse_id: wId,
+              warehouse_name: item.warehouse_name ?? whMap.get(String(wId)) ?? '',
+            });
           }
-          setCatalogItems(expanded);
-        } else {
-          const whName = whMap.get(String(activeWhId)) || '';
-          const filtered = rawItems
-            .map((item) => {
-              if (Array.isArray(item.warehouse_stocks)) {
-                const stockEntry = item.warehouse_stocks.find((s) =>
-                  same(s.warehouse_id ?? s.WarehouseID, activeWhId)
-                );
-                if (!stockEntry) return null;
-                return {
-                  ...item,
-                  warehouse_id: Number(activeWhId),
-                  warehouse_name: whName,
-                  quantity:
-                    stockEntry.current_quantity ??
-                    stockEntry.quantity ??
-                    stockEntry.stock_quantity ??
-                    0,
-                };
-              }
-              if (item.in_warehouse === false || item.is_linked === false) return null;
-              if (item.warehouse_id != null && !same(item.warehouse_id, activeWhId)) return null;
+        }
+        setCatalogItems(expanded);
+      } else {
+        const whName = whMap.get(String(activeWhId)) || '';
+        const filtered = rawItems
+          .map((item) => {
+            if (Array.isArray(item.warehouse_stocks)) {
+              const stockEntry = item.warehouse_stocks.find((s) =>
+                same(s.warehouse_id ?? s.WarehouseID, activeWhId)
+              );
+              if (!stockEntry) return null;
               return {
                 ...item,
                 warehouse_id: Number(activeWhId),
                 warehouse_name: whName,
+                quantity:
+                  stockEntry.current_quantity ??
+                  stockEntry.quantity ??
+                  stockEntry.stock_quantity ??
+                  0,
               };
-            })
-            .filter(Boolean);
-          setCatalogItems(filtered);
-        }
-        setCatalogWh(activeWhId);
-      } catch (e) {
-        if (active) setInitError(e.message || 'تعذر تحميل بيانات الصفحة.');
-      } finally {
-        if (active) setLoadingInit(false);
+            }
+            if (item.in_warehouse === false || item.is_linked === false) return null;
+            if (item.warehouse_id != null && !same(item.warehouse_id, activeWhId)) return null;
+            return {
+              ...item,
+              warehouse_id: Number(activeWhId),
+              warehouse_name: whName,
+            };
+          })
+          .filter(Boolean);
+        setCatalogItems(filtered);
       }
-    })();
-
-    return () => {
-      active = false;
-    };
+      setCatalogWh(activeWhId);
+      setInitError('');
+    } catch (e) {
+      if (background) throw e;
+      if (current()) setInitError(e.message || 'تعذر تحميل بيانات الصفحة.');
+    } finally {
+      if (current()) setLoadingInit(false);
+    }
   }, [reload, selectedWarehouseId, isAdmin]);
 
 
@@ -437,31 +434,24 @@ const [customerBalanceInfo, setCustomerBalanceInfo] = useState(null);
 const [loadingCustomerDebt, setLoadingCustomerDebt] = useState(false);
 const [balanceTick, setBalanceTick] = useState(0);
 
-useEffect(() => {
+usePageData(async (current, background) => {
   if (!selectedCustomerId) {
     setCustomerBalanceInfo(null);
     setLoadingCustomerDebt(false);
     return;
   }
 
-  let active = true;
-  setLoadingCustomerDebt(true);
-
-  (async () => {
-    try {
-      const res = unwrap(await getCustomerBalance(selectedCustomerId));
-      if (!active) return;
-      setCustomerBalanceInfo(res?.balance ?? res ?? null);
-    } catch {
-      if (active) setCustomerBalanceInfo(null);
-    } finally {
-      if (active) setLoadingCustomerDebt(false);
-    }
-  })();
-
-  return () => {
-    active = false;
-  };
+  if (!background) setLoadingCustomerDebt(true);
+  try {
+    const res = unwrap(await getCustomerBalance(selectedCustomerId));
+    if (!current()) return;
+    setCustomerBalanceInfo(res?.balance ?? res ?? null);
+  } catch (error) {
+    if (background) throw error;
+    if (current()) setCustomerBalanceInfo(null);
+  } finally {
+    if (current()) setLoadingCustomerDebt(false);
+  }
 }, [selectedCustomerId, balanceTick]);
 
 // الرصيد السابق الحقيقي بإشارته = رصيد الحساب الحالي − أثر هذه القائمة نفسها (عند تعديلها لنفس الزبون)

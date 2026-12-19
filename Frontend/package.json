@@ -1,7 +1,7 @@
 {
   "name": "AxonPOS",
   "private": true,
-  "version": "1.0.9",
+  "version": "1.0.10",
   "type": "module",
   "main": "main.cjs",
   "scripts": {
@@ -36,15 +36,8 @@
       }
     ],
     "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "icon": "public/img/AxonPOS.ico",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
+      "target": "nsis",
+      "icon": "public/img/AxonPOS.ico"
     },
     "nsis": {
       "installerIcon": "public/img/AxonPOS.ico",

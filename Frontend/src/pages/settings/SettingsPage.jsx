@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import VersionPanel from './VersionPanel';
@@ -28,6 +29,7 @@ import {
 import {
   getSystemSettings,
   updateSystemSettings,
+  updateSystemAppearance,
   pickBackupFolder,
   runBackupNow,
 } from '../../api/settings/systemSettingsApi';
@@ -492,28 +494,40 @@ export default function SettingsPage() {
     window.__settingsToastTimer = window.setTimeout(() => setToast(null), 5000);
   }, []);
 
-  const loadSettings = useCallback(async () => {
-    setLoading(true);
+  usePageData(async (current, background) => {
+    if (background && (saving || backupRunning)) {
+      showToast('انتظر اكتمال الحفظ أو النسخ الاحتياطي.', 'error');
+      return false;
+    }
+    if (!background) setLoading(true);
     try {
       const res = unwrap(await getSystemSettings());
+      if (!current()) return;
       if (res?.success === false) {
         throw new Error(res?.message || 'تعذر تحميل الإعدادات.');
       }
       const s = res?.settings || {};
       const next = settingsToForm(s);
-      setForm(next);
+      setForm((draft) => {
+        if (!background) return next;
+        const merged = { ...next };
+        for (const key of Object.keys(draft)) {
+          if (JSON.stringify(draft[key]) !== JSON.stringify(initialForm[key])) {
+            merged[key] = draft[key];
+          }
+        }
+        return merged;
+      });
       setInitialForm(next);
       setLastBackup({ at: s.last_backup_at || '', file: s.last_backup_file || '', size: 0 });
     } catch (e) {
+      if (!current()) return;
+      if (background) throw e;
       showToast(e.message || 'تعذر تحميل إعدادات النظام.', 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, [showToast]);
-
-  useEffect(() => {
-    loadSettings();
-  }, [loadSettings]);
+  }, []);
 
   const updateField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -535,8 +549,10 @@ export default function SettingsPage() {
   }, [form, initialForm]);
 
   const themeChanged = pendingThemeKey !== null && pendingThemeKey !== currentThemeKey;
-  const settingsChanged = Object.values(dirtyByTab).some(Boolean);
-  const isDirty = themeChanged || settingsChanged;
+  const appearanceChanged = themeChanged || dirtyByTab.appearance;
+  const otherChanges = TABS.some(({ id }) => id !== 'appearance' && dirtyByTab[id]);
+  const isDirty = appearanceChanged || otherChanges;
+  const saveAppearanceOnly = appearanceChanged && (activeTab === 'appearance' || !otherChanges);
   const appearanceIsDefault = (pendingThemeKey ?? currentThemeKey) === DEFAULT_THEME_KEY
     && Object.entries(DEFAULT_APPEARANCE).every(([key, value]) => form[key] === value);
   const backupPathDirty = form.backup_path.trim() !== initialForm.backup_path.trim();
@@ -571,10 +587,26 @@ export default function SettingsPage() {
     e?.preventDefault?.();
     if (saving || loading || !isDirty) return;
 
-    if (!settingsChanged) {
-      toggleTheme(pendingThemeKey);
-      setPendingThemeKey(null);
-      showToast('تم حفظ المظهر بنجاح.');
+    if (saveAppearanceOnly) {
+      setSaving(true);
+      try {
+        if (dirtyByTab.appearance) {
+          const appearance = normalizeAppearance(form);
+          const res = unwrap(await updateSystemAppearance(appearance));
+          if (!res?.success) throw new Error(res?.message || 'تعذر حفظ المظهر.');
+          setInitialForm((previous) => ({ ...previous, ...appearance }));
+          updateAppearance(appearance);
+        }
+        if (themeChanged) toggleTheme(pendingThemeKey);
+        setPendingThemeKey(null);
+        showToast(otherChanges
+          ? 'تم حفظ المظهر فقط. بقية التعديلات لم تُحفظ بعد.'
+          : 'تم حفظ المظهر بنجاح.');
+      } catch (err) {
+        showToast(err.message || 'تعذر حفظ المظهر.', 'error');
+      } finally {
+        setSaving(false);
+      }
       return;
     }
 
@@ -1226,7 +1258,7 @@ export default function SettingsPage() {
               className="flex h-10 items-center gap-1.5 rounded-lg bg-page-accent px-5 text-xs font-bold text-page-on-accent hover:bg-page-accent-hover disabled:opacity-40"
             >
               <Save className="h-4 w-4" />
-              <span>{saving ? 'جارٍ الحفظ...' : 'حفظ الإعدادات'}</span>
+              <span>{saving ? 'جارٍ الحفظ...' : saveAppearanceOnly ? 'حفظ المظهر' : 'حفظ الإعدادات'}</span>
             </button>
           </div>
         </header>

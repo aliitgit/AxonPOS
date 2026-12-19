@@ -35,6 +35,8 @@ const (
 var (
 	backupMu        sync.Mutex
 	unsafeFileChars = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+	appearanceSize  = regexp.MustCompile(`(?i)^([0-9]+(?:[.][0-9]+)?)(px|rem)$`)
+	appearanceColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
 func writeSettingsJSON(w http.ResponseWriter, status int, payload interface{}) {
@@ -214,6 +216,50 @@ func GetSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			"success":  true,
 			"settings": settings,
 		})
+	}
+}
+
+// UpdateSystemAppearanceHandler saves only display preferences, even before project setup.
+func UpdateSystemAppearanceHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			writeSettingsJSON(w, http.StatusMethodNotAllowed, map[string]any{"success": false, "message": "طريقة الطلب غير مدعومة"})
+			return
+		}
+
+		var req struct {
+			FontSize   string `json:"font_size"`
+			FontFamily string `json:"font_family"`
+			ThemeColor string `json:"theme_color"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil || strings.TrimSpace(req.FontFamily) == "" ||
+			!appearanceSize.MatchString(req.FontSize) || !strings.ContainsAny(req.FontSize, "123456789") ||
+			!appearanceColor.MatchString(req.ThemeColor) {
+			writeSettingsJSON(w, http.StatusBadRequest, map[string]any{"success": false, "message": "إعدادات المظهر غير صالحة."})
+			return
+		}
+
+		var updatedBy any
+		if uid, ok := r.Context().Value("user_id").(int); ok && uid > 0 {
+			updatedBy = uid
+		}
+		err := ensureDefaultSettings(db)
+		if err == nil {
+			_, err = db.ExecContext(r.Context(), `
+				UPDATE dbo.SystemSettings
+				SET font_size = @p1, font_family = @p2, theme_color = @p3,
+					updated_at = SYSDATETIME(), updated_by = @p4
+				WHERE id = (SELECT TOP 1 id FROM dbo.SystemSettings ORDER BY id ASC)
+			`, req.FontSize, strings.TrimSpace(req.FontFamily), req.ThemeColor, updatedBy)
+		}
+		if err != nil {
+			log.Printf("UpdateSystemAppearance error: %v", err)
+			writeSettingsJSON(w, http.StatusInternalServerError, map[string]any{"success": false, "message": "تعذر حفظ المظهر."})
+			return
+		}
+		writeSettingsJSON(w, http.StatusOK, map[string]any{"success": true})
 	}
 }
 

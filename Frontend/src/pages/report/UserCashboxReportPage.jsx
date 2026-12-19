@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import {
   Landmark,
   Search,
@@ -117,21 +118,11 @@ export default function UserCashboxReportPage() {
     sold_items_count: 0,
   });
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await apiRequest('/api/reports/cashbox?mode=filters', { method: 'GET' });
-        if (!active) return;
-        if (Array.isArray(res?.users)) setUsers(res.users);
-        if (Array.isArray(res?.warehouses)) setWarehouses(res.warehouses);
-      } catch {
-        // تجاهل بهدوء
-      }
-    })();
-    return () => {
-      active = false;
-    };
+  usePageData(async (current) => {
+    const res = await apiRequest('/api/reports/cashbox?mode=filters', { method: 'GET' });
+    if (!current()) return;
+    if (Array.isArray(res?.users)) setUsers(res.users);
+    if (Array.isArray(res?.warehouses)) setWarehouses(res.warehouses);
   }, []);
 
   const handlePresetChange = (presetId) => {
@@ -143,8 +134,8 @@ export default function UserCashboxReportPage() {
     }
   };
 
-  const loadReport = useCallback(async () => {
-    setLoading(true);
+  const loadReport = usePageData(async (current, background) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams();
@@ -160,6 +151,7 @@ export default function UserCashboxReportPage() {
       }
 
       const res = await apiRequest(`/api/reports/cashbox?${params.toString()}`, { method: 'GET' });
+      if (!current()) return;
       setGeneralEntries(Array.isArray(res?.general_entries) ? res.general_entries : []);
       setItemEntries(Array.isArray(res?.item_entries) ? res.item_entries : []);
       if (res?.summary) {
@@ -180,15 +172,13 @@ export default function UserCashboxReportPage() {
         });
       }
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       setError(err?.message || 'تعذر جلب كشف الصندوق.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [fromDate, toDate, selectedUserId, selectedWarehouseId, entryType, paymentMethod, onlyAlerts, priceThreshold]);
-
-  useEffect(() => {
-    loadReport();
-  }, [loadReport]);
 
   const filteredGeneral = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

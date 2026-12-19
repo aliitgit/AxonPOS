@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useCallback, useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import { getItems, deleteItem } from '../../api/items/itemapi';
 import { hasPermission } from '../../utils/permissionHelper'; // حسب مسار الملف لديك
@@ -110,28 +111,33 @@ export default function ItemsPage({ onOpenAdd, onOpenEdit })  {
     window.setTimeout(() => setToast(null), 3500);
   }, []);
 
-  const fetchItemsData = useCallback(async (isRefresh = false) => {
+  const fetchItemsData = usePageData(async (current, background, isRefresh = background) => {
     try {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError('');
       const response = await getItems();
+      if (!current()) return;
       if (response?.success) {
         setItems(Array.isArray(response.items) ? response.items : []);
       } else {
-        setError('تعذر تحميل قائمة المواد من الخادم.');
+        throw new Error('تعذر تحميل قائمة المواد من الخادم.');
       }
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
+      if (isRefresh) {
+        showToast(err?.message || 'تعذر تحديث قائمة المواد.', 'error');
+        return;
+      }
       setError(`حدث خطأ أثناء الاتصال بالخادم: ${err?.message || 'خطأ غير معروف'}`);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (current()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
-
-  useEffect(() => {
-    fetchItemsData();
-  }, [fetchItemsData]);
 
   const warehouses = useMemo(() => {
     const unique = new Map();

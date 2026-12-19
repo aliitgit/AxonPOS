@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useEffect, useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import {
   ClipboardCheck,
@@ -207,7 +208,6 @@ export default function WarehouseCountPage() {
   const [countForm, setCountForm] = useState({ counted_quantity: '', notes: '' });
   const [savingCount, setSavingCount] = useState(false);
   const [toast, setToast] = useState(null);
-  const reqSeq = useRef(0);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(search.trim()), 300);
@@ -220,38 +220,25 @@ export default function WarehouseCountPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => {
-    let active = true;
-
-    getWarehouses()
-      .then((response) => {
-        if (!active) return;
-        const list = asList(response, 'warehouses').filter((warehouse) => !warehouse.is_deleted);
-        setWarehouses(list);
-        setWarehouseId((current) => current || (list[0] ? String(list[0].id) : ''));
-      })
-      .catch(() => {
-        if (active) setError('تعذر جلب قائمة المخازن.');
-      });
-
-    getCategories()
-      .then((response) => {
-        if (active) setCategories(asList(response, 'categories'));
-      })
-      .catch(() => {});
-
-    getSuppliers()
-      .then((response) => {
-        if (active) setSuppliers(asList(response, 'suppliers'));
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
+  usePageData(async (current, background) => {
+    const [warehouses, categories, suppliers] = await Promise.allSettled([
+      getWarehouses(), getCategories(), getSuppliers(),
+    ]);
+    if (!current()) return;
+    if (warehouses.status === 'fulfilled') {
+      const list = asList(warehouses.value, 'warehouses').filter((warehouse) => !warehouse.is_deleted);
+      setWarehouses(list);
+      setWarehouseId((id) => id || (list[0] ? String(list[0].id) : ''));
+    } else {
+      setError('تعذر جلب قائمة المخازن.');
+    }
+    if (categories.status === 'fulfilled') setCategories(asList(categories.value, 'categories'));
+    if (suppliers.status === 'fulfilled') setSuppliers(asList(suppliers.value, 'suppliers'));
+    const failure = [warehouses, categories, suppliers].find((result) => result.status === 'rejected');
+    if (background && failure) throw failure.reason;
   }, []);
 
-  const load = useCallback(async () => {
+  const load = usePageData(async (current, background) => {
     if (!warehouseId) {
       setItems([]);
       setSummary({ total_items: 0, counted_count: 0, uncounted_count: 0 });
@@ -259,8 +246,7 @@ export default function WarehouseCountPage() {
       return;
     }
 
-    const sequence = ++reqSeq.current;
-    setLoading(true);
+    if (!background) setLoading(true);
     setError('');
 
     const params = new URLSearchParams({ warehouse_id: warehouseId });
@@ -275,7 +261,7 @@ export default function WarehouseCountPage() {
 
     try {
       const response = await apiRequest(`/api/warehouse/stock-count?${params.toString()}`);
-      if (sequence !== reqSeq.current) return;
+      if (!current()) return;
 
       const nextItems = Array.isArray(response?.items) ? response.items : [];
       setItems(nextItems);
@@ -285,16 +271,13 @@ export default function WarehouseCountPage() {
       const visibleIds = new Set(nextItems.map((item) => Number(item.item_id)));
       setSelectedIds((previous) => new Set([...previous].filter((id) => visibleIds.has(Number(id)))));
     } catch (err) {
-      if (sequence !== reqSeq.current) return;
+      if (!current()) return;
+      if (background) throw err;
       setError(err?.message || 'تعذر جلب مواد الجرد.');
     } finally {
-      if (sequence === reqSeq.current) setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [warehouseId, debounced, categoryId, supplierId, status, countStatus, qtyFilter, minQty, maxQty]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   const toggle = async (item, color) => {
     if (!warehouseId || busyId !== null || bulkBusy) return;

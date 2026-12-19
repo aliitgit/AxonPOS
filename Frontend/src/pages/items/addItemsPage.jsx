@@ -1,7 +1,10 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import { selectTheme } from '../constants/selectTheme';
 import Select from 'react-select';
+import { Plus } from 'lucide-react';
+import { hasPermission } from '../../utils/permissionHelper';
 import { createItem, updateItem, getItemById } from '../../api/items/itemapi';
 import { getCategories } from '../../api/categoriesapi/categoriesapi';
 import { getSuppliers } from '../../api/suppliers/suppliersapi';
@@ -169,6 +172,26 @@ function Toggle({ checked, onChange, disabled }) {
         }`}
       />
     </button>
+  );
+}
+
+function LookupSelect({ addLabel, onAdd, ...props }) {
+  return (
+    <div className="flex items-center gap-2">
+      <SearchableSelect {...props} className="min-w-0 flex-1" />
+      {onAdd && (
+        <button
+          type="button"
+          aria-label={addLabel}
+          title={addLabel}
+          onClick={onAdd}
+          disabled={props.disabled}
+          className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl border border-page-accent/30 bg-page-accent-soft text-page-accent-text transition hover:bg-page-accent hover:text-page-on-accent focus-visible:outline-2 focus-visible:outline-page-accent disabled:opacity-50"
+        >
+          <Plus size={19} aria-hidden="true" />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -501,6 +524,7 @@ function SummaryBar({ rows, chain, totalQuantity, smallestUnitName, quantityLabe
 export default function ItemsAddPage({
   onBack,
   onSaved,
+  onOpenLookup,
   editItemId = null,
   units: propUnits,
   categories: propCategories,
@@ -544,23 +568,20 @@ export default function ItemsAddPage({
   const [stockEdit, setStockEdit] = useState(null); // { packagingId, value } عند تعديل الكمية من سطر وحدة
 
   // جلب البيانات الأساسية
-  useEffect(() => {
-    let mounted = true;
+  usePageData(async (current) => {
     const loadList = async (request, key, setter) => {
-      try {
-        const response = await request();
-        if (mounted) setter(extractList(response, key));
-      } catch (error) {
-        console.error(`تعذر جلب البيانات:`, error);
-      }
+      const response = await request();
+      if (current()) setter(extractList(response, key));
     };
 
-    loadList(getCategories, 'categories', setCategories);
-    loadList(getSuppliers, 'suppliers', setSuppliers);
-    loadList(getWarehouses, 'warehouses', setWarehouses);
-    loadList(getUnits, 'units', setUnits);
-
-    return () => { mounted = false; };
+    const results = await Promise.allSettled([
+      loadList(getCategories, 'categories', setCategories),
+      loadList(getSuppliers, 'suppliers', setSuppliers),
+      loadList(getWarehouses, 'warehouses', setWarehouses),
+      loadList(getUnits, 'units', setUnits),
+    ]);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   }, []);
 
   // جلب بيانات المادة في وضع التعديل (مع معالجة آمنة لمتغير pkg)
@@ -877,6 +898,13 @@ const payload = {
     return result;
   }, [rows, units]);
 
+  const addLookup = (moduleId, field, setOptions) => {
+    onOpenLookup(moduleId, (record) => {
+      setOptions((options) => [...options, record]);
+      setGeneral((draft) => ({ ...draft, [field]: String(record.id) }));
+    });
+  };
+
   const selectOptions = {
     categories: safeCategories.map((c) => ({ value: getRecordId(c, 'category_id'), label: c?.name || '' })).filter((o) => o.value !== ''),
     suppliers: safeSuppliers.map((s) => ({ value: getRecordId(s, 'supplier_id'), label: s?.name || '' })).filter((o) => o.value !== ''),
@@ -1036,7 +1064,11 @@ const payload = {
   </Field>
 )}
       <Field label={<span className="text-base sm:text-lg font-extrabold text-page-text">الصنف الرئيسي</span>}>
-        <SearchableSelect
+        <LookupSelect
+          addLabel="إضافة صنف جديد"
+          onAdd={onOpenLookup && hasPermission('MANAGE_CATEGORIES')
+            ? () => addLookup('categories', 'categoryId', setCategories)
+            : undefined}
           value={general.categoryId}
           options={selectOptions.categories}
           onChange={(value) => setGeneral((current) => ({ ...current, categoryId: value }))}
@@ -1045,7 +1077,11 @@ const payload = {
         />
       </Field>
       <Field label={<span className="text-base sm:text-lg font-extrabold text-page-text">المورد الرئيسي</span>}>
-        <SearchableSelect
+        <LookupSelect
+          addLabel="إضافة مورد جديد"
+          onAdd={onOpenLookup && hasPermission('VIEW_SUPPLIERS') && hasPermission('MANAGE_SUPPLIERS')
+            ? () => addLookup('suppliers', 'supplierId', setSuppliers)
+            : undefined}
           value={general.supplierId}
           options={selectOptions.suppliers}
           onChange={(value) => setGeneral((current) => ({ ...current, supplierId: value }))}

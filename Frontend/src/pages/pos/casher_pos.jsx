@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getItems, getItemByBarcode } from '../../api/items/itemapi';
 import { getCategories } from '../../api/categoriesapi/categoriesapi';
@@ -201,17 +202,19 @@ export default function CasherPos({ onClose, onCompleteSale }) {
 
 
   // جلب رصيد حساب الزبون المختار. الزبون النقدي (id=1) وغير المحدد بلا حساب.
-  useEffect(() => {
+  usePageData(async (current, background) => {
     const customerId = Number(selectedCustomerId);
     if (!customerId || customerId <= 1) {
       setCustomerBalance(null);
       return undefined;
     }
-    let cancelled = false;
-    getCustomerBalance(customerId)
-      .then((res) => { if (!cancelled) setCustomerBalance(res?.balance ?? null); })
-      .catch(() => { if (!cancelled) setCustomerBalance(null); });
-    return () => { cancelled = true; };
+    try {
+      const res = await getCustomerBalance(customerId);
+      if (current()) setCustomerBalance(res?.balance ?? null);
+    } catch (error) {
+      if (background) throw error;
+      if (current()) setCustomerBalance(null);
+    }
   }, [selectedCustomerId, balanceRefreshKey]);
 
   const [listNumber, setListNumber] = useState('');
@@ -551,26 +554,27 @@ const warehouseItems = useMemo(() => {
     showToast('تمت تصفير السلة بنجاح.', 'info');
   };
 
-  const loadPosData = useCallback(async () => {
+  const loadPosData = usePageData(async (current, background) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       const [catRes, itemRes, custRes] = await Promise.all([
         getCategories(),
         getItems(),
         getCustomers()
       ]);
       
+      if (!current()) return;
+      setLoadError('');
       if (catRes && catRes.categories) {
         const validCats = catRes.categories
           .filter(c => c.is_favorite === true || c.is_favorite === 1 || c.is_favorite === 'true')
           .sort((a, b) => (b.is_favorite === true) - (a.is_favorite === true));
 
         setCategories(validCats);
-        if (validCats.length > 0) {
-          setSelectedCatID(validCats[0].id);
-        } else {
-          setSelectedCatID(null);
-        }
+        setSelectedCatID((id) => {
+          if (!background) return validCats[0]?.id ?? null;
+          return validCats.some((cat) => String(cat.id) === String(id)) ? id : null;
+        });
       }
       
       if (itemRes && itemRes.items) setItems(itemRes.items);
@@ -579,18 +583,22 @@ const warehouseItems = useMemo(() => {
       // بيانات المخازن لمعرفة المخزن الرئيسي؛ فشلها لا يمنع تحميل الكاشير
       try {
         const whRes = await getWarehouses();
+        if (!current()) return;
         const list = Array.isArray(whRes) ? whRes : (whRes?.warehouses || whRes?.data?.warehouses || []);
         setWarehouseMeta(Array.isArray(list) ? list : []);
       } catch (whErr) {
+        if (background) throw whErr;
         console.error('تعذر جلب المخازن:', whErr);
       } finally {
-        setWarehouseMetaReady(true);
+        if (current()) setWarehouseMetaReady(true);
       }
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       console.error(err);
       setLoadError("فشل تحميل بيانات الكاشير من الخادم.");
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, []);
 
@@ -603,10 +611,6 @@ const warehouseItems = useMemo(() => {
       console.error('تعذر تحديث الأرصدة:', err);
     }
   }, []);
-
-  useEffect(() => {
-    loadPosData();
-  }, [loadPosData]);
 
   // مزامنة أرصدة السطور الموجودة في كل التبويبات مع آخر أرصدة جاءت من الـ Backend
   useEffect(() => {

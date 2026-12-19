@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import {
   TrendingUp,
   Search,
@@ -121,21 +122,11 @@ export default function ProfitReportPage() {
     loss_count: 0,
   });
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await apiRequest('/api/reports/profit?meta=filters', { method: 'GET' });
-        if (!active) return;
-        if (Array.isArray(res?.customers)) setCustomers(res.customers);
-        if (Array.isArray(res?.users)) setUsers(res.users);
-      } catch {
-        // نتجاهل بهدوء في حال تعذر جلب قوائم الزبائن والمستخدمين
-      }
-    })();
-    return () => {
-      active = false;
-    };
+  usePageData(async (current) => {
+    const res = await apiRequest('/api/reports/profit?meta=filters', { method: 'GET' });
+    if (!current()) return;
+    if (Array.isArray(res?.customers)) setCustomers(res.customers);
+    if (Array.isArray(res?.users)) setUsers(res.users);
   }, []);
 
   const handlePresetChange = (presetId) => {
@@ -147,8 +138,8 @@ export default function ProfitReportPage() {
     }
   };
 
-  const loadReport = useCallback(async () => {
-    setLoading(true);
+  const loadReport = usePageData(async (current, background) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams();
@@ -165,6 +156,7 @@ export default function ProfitReportPage() {
         method: 'GET',
       });
 
+      if (!current()) return;
       setItems(Array.isArray(res?.items) ? res.items : []);
       if (res?.summary) {
         setSummary({
@@ -178,15 +170,13 @@ export default function ProfitReportPage() {
         });
       }
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       setError(err?.message || 'تعذر جلب كشف الأرباح.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [fromDate, toDate, selectedCustomerId, selectedUserId]);
-
-  useEffect(() => {
-    loadReport();
-  }, [loadReport]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

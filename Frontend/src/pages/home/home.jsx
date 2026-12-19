@@ -1,3 +1,4 @@
+import { PageRefresh } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Header from '../constants/header';
 import Sidebar from '../constants/Sidebar';
@@ -280,6 +281,7 @@ export default function Home() {
     { id: 'home', moduleId: 'home', title: 'الرئيسية', icon: HomeIcon, fixed: true },
   ]);
   const [activeTab, setActiveTab] = useState('home');
+  const refreshHandlers = useMemo(() => new Set(), [activeTab]);
   const [tabNotice, setTabNotice] = useState('');
   const [customizeOpen, setCustomizeOpen] = useState(false);
 
@@ -431,6 +433,33 @@ export default function Home() {
 
   const [selectedEditId, setSelectedEditId] = useState(null);
 
+  const [itemLookup, setItemLookup] = useState(null);
+
+  const openItemLookup = (moduleId, onCreated) => {
+    const alreadyOpen = openTabs.some((tab) => tab.id === moduleId);
+    // A shortcut should never replace the item draft or another open tab.
+    if (!alreadyOpen && openTabs.length >= MAX_TABS) {
+      notifyTabLimit();
+      return;
+    }
+    if (handleOpenTab(moduleId)) {
+      setItemLookup({ moduleId, alreadyOpen, onCreated });
+    }
+  };
+
+  useEffect(() => {
+    if (itemLookup && activeTab !== itemLookup.moduleId) setItemLookup(null);
+  }, [activeTab, itemLookup]);
+
+  const finishItemLookup = (record) => {
+    if (record) itemLookup.onCreated(record);
+    if (!itemLookup.alreadyOpen) {
+      setOpenTabs((tabs) => tabs.filter((tab) => tab.id !== itemLookup.moduleId));
+    }
+    setItemLookup(null);
+    setActiveTab('item-add');
+  };
+
   const openItemForm = (editId = null) => {
     setSelectedEditId(editId);
     handleOpenTab(allModules.find((m) => m.id === 'item-add'));
@@ -464,8 +493,9 @@ export default function Home() {
         setIsCollapsed={setIsCollapsed}
       />
 
+      <PageRefresh.Provider value={refreshHandlers}>
       <div className={`flex-1 flex flex-col h-full overflow-hidden ${theme.bgPrimary}`}>
-        <Header />
+        <Header activeTab={activeTab} />
 
         <div
           className="themed-page flex items-center justify-between gap-3 overflow-x-auto border-b border-page-border bg-page-background px-4 py-2 text-xs select-none"
@@ -616,13 +646,13 @@ export default function Home() {
 
           {activeTab === 'categories' && (
             <div className="animate-fadeIn">
-              <Categories />
+              <Categories onItemLookupDone={itemLookup?.moduleId === 'categories' ? finishItemLookup : undefined} />
             </div>
           )}
 
           {activeTab === 'suppliers' && (
             <div className="animate-fadeIn">
-              <SuppliersPage />
+              <SuppliersPage onItemLookupDone={itemLookup?.moduleId === 'suppliers' ? finishItemLookup : undefined} />
             </div>
           )}
 
@@ -649,12 +679,15 @@ export default function Home() {
 
           {openTabs.some((t) => t.id === 'item-add') && (
             <div className={`p-4 ${activeTab === 'item-add' ? 'animate-fadeIn' : 'hidden'}`}>
-              <ItemsAddPage
-                key={selectedEditId ?? 'new'}
-                editItemId={selectedEditId}
-                onBack={closeItemForm}
-                onSaved={closeItemForm}
-              />
+              <PageRefresh.Provider value={activeTab === 'item-add' ? refreshHandlers : null}>
+                <ItemsAddPage
+                  key={selectedEditId ?? 'new'}
+                  editItemId={selectedEditId}
+                  onOpenLookup={openItemLookup}
+                  onBack={closeItemForm}
+                  onSaved={closeItemForm}
+                />
+              </PageRefresh.Provider>
             </div>
           )}
 
@@ -662,18 +695,20 @@ export default function Home() {
             .filter((t) => (t.moduleId || t.id) === 'sales')
             .map((tab) => (
               <div key={tab.id} className={activeTab === tab.id ? 'animate-fadeIn' : 'hidden'}>
-                <SalesListsPage
-                  tabId={tab.id}
-                  initialRestoredSale={tab.restoredSale || null}
-                  onOpenNewSalesTab={() => handleOpenTab('sales', { forceNew: true })}
-                  onOpenRestoredSaleInNewTab={(sale) =>
-                    handleOpenTab('sales', {
-                      forceNew: true,
-                      customTitle: 'تعديل قائمة بيع',
-                      restoredSale: sale,
-                    })
-                  }
-                />
+                <PageRefresh.Provider value={activeTab === tab.id ? refreshHandlers : null}>
+                  <SalesListsPage
+                    tabId={tab.id}
+                    initialRestoredSale={tab.restoredSale || null}
+                    onOpenNewSalesTab={() => handleOpenTab('sales', { forceNew: true })}
+                    onOpenRestoredSaleInNewTab={(sale) =>
+                      handleOpenTab('sales', {
+                        forceNew: true,
+                        customTitle: 'تعديل قائمة بيع',
+                        restoredSale: sale,
+                      })
+                    }
+                  />
+                </PageRefresh.Provider>
               </div>
             ))}
 
@@ -803,6 +838,7 @@ export default function Home() {
             })()}
         </main>
       </div>
+      </PageRefresh.Provider>
 
       <CustomizeModulesModal
         open={customizeOpen}

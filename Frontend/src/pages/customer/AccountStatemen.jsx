@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import { customerSelectStyles, selectTheme } from '../constants/selectTheme';
@@ -96,26 +97,6 @@ export default function AccountStatementPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-
-
-  useEffect(() => {
-  const onOpeningUpdated = (e) => {
-    const detail = e?.detail;
-    if (!detail || String(detail.customerId) !== String(selectedCustomerId)) return;
-    setOpeningAlert(
-      `تم تحديث الرصيد الافتتاحي إلى ${formatMoney(detail.openingBalance)} د.ع — جارٍ تحديث الكشف...`
-    );
-    // أعد استدعاء getCustomerStatement لنفس الزبون هنا
-  };
-  window.addEventListener('customer-opening-balance-updated', onOpeningUpdated);
-  return () => window.removeEventListener('customer-opening-balance-updated', onOpeningUpdated);
-}, [selectedCustomerId]);
-
-
-
-
-
-
   useEffect(() => {
     try {
       window.sessionStorage.setItem(
@@ -127,66 +108,57 @@ export default function AccountStatementPage() {
     }
   }, [selectedCustomerId, dateFrom, dateTo, viewMode]);
 
-  useEffect(() => {
-    let active = true;
-    setCustomersLoading(true);
-    getCustomers()
-      .then((res) => {
-        if (!active) return;
-        const list = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.customers)
-          ? res.customers
-          : Array.isArray(res?.data?.customers)
-          ? res.data.customers
-          : [];
-        setCustomers(list);
-        if (list.length > 0 && !selectedCustomerId) {
-          setSelectedCustomerId(String(list[0].id ?? list[0].customer_id ?? ''));
-        }
-      })
-      .catch((err) => {
-        console.error('فشل جلب الزبائن:', err);
-      })
-      .finally(() => {
-        if (active) setCustomersLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  usePageData(async (current, background) => {
+    if (!background) setCustomersLoading(true);
+    try {
+      const res = await getCustomers();
+      if (!current()) return;
+      const list = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.customers)
+        ? res.customers
+        : Array.isArray(res?.data?.customers)
+        ? res.data.customers
+        : [];
+      setCustomers(list);
+      if (list.length > 0 && !selectedCustomerId) {
+        setSelectedCustomerId(String(list[0].id ?? list[0].customer_id ?? ''));
+      }
+    } finally {
+      if (current()) setCustomersLoading(false);
+    }
   }, []);
 
-useEffect(() => {
-  if (!selectedCustomerId) {
-    setStatement(null);
-    return;
-  }
+  const loadStatement = usePageData(async (current, background) => {
+    if (!selectedCustomerId) {
+      setStatement(null);
+      setLoading(false);
+      return;
+    }
 
-  let active = true;
-  setLoading(true);
-  setError('');
-  setExpandedRows({});
+    if (!background) {
+      setLoading(true);
+      setExpandedRows({});
+    }
+    setError('');
+    try {
+      const res = await getCustomerStatement(selectedCustomerId, { from: dateFrom, to: dateTo });
+      if (current()) setStatement(res?.data && !res?.movements ? res.data : res);
+    } catch (error) {
+      if (background) throw error;
+      if (current()) setError('تعذر تحميل بيانات كشف الحساب.');
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }, [selectedCustomerId, dateFrom, dateTo]);
 
-  getCustomerStatement(selectedCustomerId, { from: dateFrom, to: dateTo })
-    .then((res) => {
-      if (!active) return;
-      const data = res?.data && !res?.movements ? res.data : res;
-      setStatement(data);
-    })
-    .catch((err) => {
-      console.error('فشل تحميل كشف الحساب:', err);
-      if (active) setError('تعذر تحميل بيانات كشف الحساب.');
-    })
-    .finally(() => {
-      if (active) setLoading(false);
-    });
-
-  return () => {
-    active = false;
-  };
-}, [selectedCustomerId, dateFrom, dateTo]);
+  useEffect(() => {
+    const onOpeningUpdated = (event) => {
+      if (String(event.detail?.customerId) === String(selectedCustomerId)) loadStatement();
+    };
+    window.addEventListener('customer-opening-balance-updated', onOpeningUpdated);
+    return () => window.removeEventListener('customer-opening-balance-updated', onOpeningUpdated);
+  }, [selectedCustomerId, loadStatement]);
 
   const customerOptions = useMemo(
     () =>

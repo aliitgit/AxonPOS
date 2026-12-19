@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ShoppingCart, Settings, X, Plus, HelpCircle } from 'lucide-react';
+import RefreshButton from '../../constants/RefreshButton';
 import ShortcutsModal from '../PosModals/ShortcutsModal';
 
 export default function PosHeader({
@@ -153,6 +154,7 @@ export default function PosHeader({
         sm:border-t-0 sm:pt-0
       ">
 
+        <RefreshButton />
         {/* 💡 زر المساعدة والاختصارات الجديد */}
         <button
           type="button"

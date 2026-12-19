@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { usePageData } from '../constants/pageRefresh';
+import React, { useMemo, useState } from 'react';
 import { getUsers, createUser, updateUser, deleteUser } from '../../services/userService';
 import { hasPermission } from '../../utils/permissionHelper'; // حسب مسار الملف لديك
 import { useTheme } from '../constants/ThemeContext';
@@ -66,10 +67,11 @@ export default function Users({ onOpenTab }) {
     }, 4000);
   };
 
-  const fetchUsersData = async () => {
+  const fetchUsersData = usePageData(async (current, background) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       const response = await getUsers();
+      if (!current()) return;
       const list = Array.isArray(response)
         ? response
         : Array.isArray(response?.users)
@@ -77,14 +79,12 @@ export default function Users({ onOpenTab }) {
           : [];
       setUsers(list);
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       showToast(err.message || 'تعذر تحميل قائمة المستخدمين.', 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchUsersData();
   }, []);
 
   const activeUsersCount = users.filter((user) => isUserActive(user.is_active)).length;

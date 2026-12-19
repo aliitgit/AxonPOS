@@ -1,3 +1,4 @@
+import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import {
@@ -95,12 +96,13 @@ export default function WarehousesPage() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const fetchWarehousesData = async () => {
+  const fetchWarehousesData = usePageData(async (current, background) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       setError('');
 
       const response = await getWarehouses();
+      if (!current()) return;
 
       if (response?.success === false) {
         throw new Error(response.message || 'تعذر تحميل قائمة المخازن.');
@@ -114,16 +116,14 @@ export default function WarehousesPage() {
 
       setWarehouses(list);
     } catch (err) {
+      if (!current()) return;
+      if (background) throw err;
       const message = err.message || 'فشل تحميل قائمة المخازن.';
       setError(message);
       showToast(message, 'error');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchWarehousesData();
   }, []);
 
   const activeWarehousesCount = warehouses.filter((w) =>
