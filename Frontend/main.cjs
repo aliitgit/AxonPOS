@@ -1,35 +1,37 @@
 const { app, BrowserWindow, ipcMain, dialog, autoUpdater: electronUpdater } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
-const { createWriteStream, mkdirSync } = require('node:fs');
+const { createWriteStream } = require('node:fs');
 const { createInterface } = require('node:readline');
 const path = require('path');
 const { createUpdater } = require('./updater.cjs');
+const { registerPrinterIpc } = require('./electron/printing/printer.ipc.cjs');
+const { registerSetupIpc } = require('./electron/core/setup.ipc.cjs');
+const { createPathManager } = require('./electron/core/paths.cjs');
+const { pathToFileURL } = require('node:url');
 
+const paths = createPathManager(app);
 const isDev = !app.isPackaged;
+const trustedURL = isDev ? 'http://localhost:3000' : pathToFileURL(path.join(__dirname, 'dist', 'index.html')).href;
 let backend;
 let backendReady;
 let backendUrl;
 let quitting = false;
 let updates;
 
-
-
 function startBackend() {
-  const dataDir = path.join(app.getPath('appData'), 'Axon POS', 'backend');
-  const logPath = path.join(app.getPath('userData'), 'backend', 'backend.log');
+  const logPath = path.join(paths.getLogsPath(), 'backend.log');
   try {
-    mkdirSync(path.dirname(logPath), { recursive: true });
     const resourceDir = path.join(process.resourcesPath, 'backend-bin');
     const child = spawn(path.join(resourceDir, 'axon-backend.exe'), [
-      '--electron', '--env-file', path.join(dataDir, '.env'),
+      '--electron', '--env-file', paths.backendEnv,
     ], {
       cwd: resourceDir,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    const log = createWriteStream(logPath, { flags: 'w' });
+    const log = createWriteStream(logPath, { flags: 'a' });
     log.on('error', (error) => console.error('Backend log:', error));
     child.stderr.pipe(log);
     child.stdin.on('error', (error) => console.error('Backend stdin:', error));
@@ -76,6 +78,7 @@ function setupAutoUpdater(mainWindow) {
   updates = createUpdater({
     app,
     updater: autoUpdater,
+    logPath: path.join(paths.getLogsPath(), 'updater.log'),
     publish: (state) => {
       if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
         mainWindow.webContents.send('updates:state', state);
@@ -116,8 +119,9 @@ function createWindow() {
     backgroundColor: '#090d16',
     icon: path.join(__dirname, 'public', 'img', 'AxonPOS.ico'),
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      preload: path.join(__dirname, 'electron', 'printing', 'preload.printing.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
     },
   });
 
@@ -133,8 +137,18 @@ function createWindow() {
   });
   ipcMain.on('window-close', () => mainWindow.close());
 
+  const context = { getMainWindow: () => mainWindow, trustedURL, paths };
+  registerSetupIpc({
+    ...context,
+    onReady() {
+      if (!isDev) startBackend();
+      setupAutoUpdater(mainWindow);
+      registerPrinterIpc(context);
+    },
+  });
+
   if (isDev) {
-    mainWindow.loadURL('http://localhost:3000');
+    mainWindow.loadURL(trustedURL);
   } else {
     mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
   }
@@ -155,10 +169,7 @@ if (!app.requestSingleInstanceLock()) {
     return backendUrl ?? null;
   });
 
-  app.whenReady().then(() => {
-    if (!isDev) startBackend();
-    setupAutoUpdater(createWindow());
-  });
+  app.whenReady().then(createWindow);
 }
 
 app.on('before-quit', (event) => {

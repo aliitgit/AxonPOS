@@ -1,0 +1,126 @@
+const { ipcMain, BrowserWindow } = require('electron');
+const { createPrinterSettingsStore, normalizeA4 } = require('./printer.settings.cjs');
+
+const CHANNELS = { list: 'axon:printing:list', testA4: 'axon:printing:test-a4', previewA4: 'axon:printing:preview-a4', getSettings: 'axon:printing:get-settings', saveA4: 'axon:printing:save-a4' };
+
+const { authorize } = require('../core/authorize.cjs');
+
+async function listPrinters(contents) {
+  const printers = await contents.getPrintersAsync();
+  return printers.map(p => ({
+    name: p.name,
+    displayName: p.displayName || p.name,
+    description: p.description || '',
+    isDefault: Boolean(p.isDefault),
+  }));
+}
+
+function validateOptions(value) {
+  if (!value || typeof value !== 'object' || typeof value.deviceName !== 'string' ||
+      !value.deviceName.trim() || value.deviceName.length > 512 ||
+      !Number.isInteger(value.copies) || value.copies < 1 || value.copies > 5 ||
+      !['portrait', 'landscape'].includes(value.orientation) ||
+      typeof value.silent !== 'boolean' || typeof value.color !== 'boolean') {
+    throw new Error('Invalid A4 print settings');
+  }
+  return value;
+}
+
+// Static trusted test document: no renderer HTML, paths, or URLs are accepted.
+function testDocument(orientation, color) {
+  const landscape = orientation === 'landscape';
+  const width = landscape ? '297mm' : '210mm';
+
+  const colors = color ? ['#2563eb', '#dc2626', '#16a34a'] : ['#777', '#999', '#aaa'];
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <style>@page{size:A4 ${landscape ? 'landscape' : 'portrait'};margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0}body{width:${width};padding:15mm;font:14px Tahoma,Arial,sans-serif;color:#111;background:white;print-color-adjust:exact;-webkit-print-color-adjust:exact}header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #111;padding-bottom:12px}h1{font-size:22px;margin:0}h2{font-size:18px;margin:24px 0 12px}p{line-height:1.8}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #777;padding:10px;text-align:right}th{background:#eee}.scale{width:100mm;max-width:100%;height:12mm;border:1px solid #111;display:flex;margin-top:12px}.scale span{width:10%;border-left:1px solid #111}.scale span:nth-child(even){background:#ddd}.scale-label{width:100mm;max-width:100%;text-align:center;direction:ltr;margin:4px 0 12px}footer{margin-top:24px;border-top:1px solid #999;padding-top:10px;font-size:12px}</style></head>
+  <body><header><h1 dir="ltr">Axon POS</h1><strong dir="ltr">A4 / PRINT TEST</strong></header>
+  <h2>صفحة اختبار الطباعة</h2><p>اختبار اتجاه الورق، وضوح اللغة العربية، حدود الجدول ومقياس الطباعة.</p>
+  <table><thead><tr><th>المادة</th><th>الكمية</th><th>المبلغ (د.ع)</th></tr></thead><tbody><tr><td>مادة تجريبية 01</td><td>2</td><td>2,000</td></tr><tr><td>مادة تجريبية 02</td><td>1</td><td>3,000</td></tr><tr><td>الإجمالي</td><td>3</td><td>5,000</td></tr></tbody></table>
+  <h2>اختبار القياس</h2><p>عرض المسطرة أدناه 100 ملم عند الطباعة بالحجم الفعلي.</p><div class="scale">${'<span></span>'.repeat(10)}</div><p class="scale-label">0 — 100 mm</p><div style="display:flex;gap:4mm"><span style="width:22mm;height:9mm;background:${colors[0]};border:1px solid #777"></span><span style="width:22mm;height:9mm;background:${colors[1]};border:1px solid #777"></span><span style="width:22mm;height:9mm;background:${colors[2]};border:1px solid #777"></span></div><footer>مستند اختبار فقط — ليس فاتورة بيع.</footer></body></html>`;
+}
+
+function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
+  if (typeof getMainWindow !== 'function' || typeof trustedURL !== 'string') {
+    throw new TypeError('getMainWindow and trustedURL are required');
+  }
+  const store = createPrinterSettingsStore(paths);
+  ipcMain.handle(CHANNELS.getSettings, (event) => {
+    authorize(event, getMainWindow, trustedURL);
+    return { a4: store.read().a4 };
+  });
+  ipcMain.handle(CHANNELS.saveA4, async (event, input) => {
+    authorize(event, getMainWindow, trustedURL);
+    const a4 = normalizeA4(input);
+    const printers = await listPrinters(event.sender);
+    authorize(event, getMainWindow, trustedURL);
+    if (!printers.some(p => p.name === a4.deviceName)) {
+      throw new Error('الطابعة المحددة غير معرّفة على هذا الجهاز. حدّث القائمة.');
+    }
+    return { a4: store.saveA4(a4).a4 };
+  });
+  let printing = false;
+  ipcMain.handle(CHANNELS.list, async (event) => {
+    authorize(event, getMainWindow, trustedURL);
+    return listPrinters(event.sender);
+  });
+  ipcMain.handle(CHANNELS.previewA4, (event, input) => {
+    authorize(event, getMainWindow, trustedURL);
+    if (!input || !['portrait', 'landscape'].includes(input.orientation) || typeof input.color !== 'boolean') {
+      throw new Error('Invalid A4 preview settings');
+    }
+    return testDocument(input.orientation, input.color);
+  });
+  ipcMain.handle(CHANNELS.testA4, async (event, input) => {
+    const parent = authorize(event, getMainWindow, trustedURL);
+    const settings = validateOptions(input);
+    if (printing) throw new Error('A print job is already in progress');
+    printing = true;
+    let win;
+    try {
+      const printers = await listPrinters(event.sender);
+      if (!printers.some(p => p.name === settings.deviceName)) {
+        throw new Error('Selected printer is no longer installed. Refresh the list.');
+      }
+      win = new BrowserWindow({
+        parent, show: false, skipTaskbar: true, focusable: false, width: 1200, height: 1150,
+        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+      });
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', e => e.preventDefault());
+      await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(testDocument(settings.orientation, settings.color)));
+      await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
+      return await new Promise((resolve, reject) => {
+        const onClosed = () => reject(new Error('Print window closed'));
+        win.once('closed', onClosed);
+        try {
+          win.webContents.print({
+            deviceName: settings.deviceName,
+            silent: true,
+            pageSize: 'A4', landscape: settings.orientation === 'landscape',
+            color: settings.color, copies: settings.copies, scaleFactor: 100,
+            printBackground: true, margins: { marginType: 'none' },
+          }, (success, failureReason) => {
+            win.removeListener('closed', onClosed);
+            resolve({ success, failureReason: failureReason || '' });
+          });
+        } catch (err) { win.removeListener('closed', onClosed); reject(err); }
+      });
+    } finally {
+      try {
+        if (win && !win.isDestroyed()) win.destroy();
+      } finally {
+        printing = false;
+        if (win && !parent.isDestroyed()) {
+          if (parent.isMinimized()) parent.restore();
+          if (!parent.isVisible()) parent.show();
+          parent.focus();
+          if (!parent.webContents.isDestroyed()) parent.webContents.focus();
+        }
+      }
+    }
+  });
+}
+
+module.exports = { registerPrinterIpc };

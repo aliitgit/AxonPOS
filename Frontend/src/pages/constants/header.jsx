@@ -6,8 +6,7 @@ import { useTheme } from './ThemeContext';
 import { clearStoredUser, getStoredUser } from '../../api/session';
 import { getSystemSettings, runBackupNow } from '../../api/settings/systemSettingsApi';
 
-const electron = window.require ? window.require('electron') : null;
-const ipcRenderer = electron ? electron.ipcRenderer : null;
+const controls = window.axonWindow;
 
 function unwrap(res) {
   return res?.data && !Array.isArray(res.data) ? res.data : res;
@@ -118,13 +117,13 @@ export default function Header({ activeTab }) {
     };
   }, [updateAppearance]);
 
-  const handleMinimize = () => ipcRenderer?.send('window-min');
-  const handleMaximize = () => ipcRenderer?.send('window-max');
-  const doCloseWindow = () => ipcRenderer?.send('window-close');
+  const handleMinimize = () => controls?.minimize();
+  const handleMaximize = () => controls?.toggleMaximize();
+  const doCloseWindow = () => controls?.close();
 
   // زر X: نفحص الإعدادات أولاً، وإذا كان التنبيه مفعلاً نعرض النافذة وإلا نغلق مباشرة
   const handleClose = async () => {
-    if (!ipcRenderer || checkingExit || exitState.open) return;
+    if (!controls || checkingExit || exitState.open) return;
     setCheckingExit(true);
     try {
       const res = unwrap(await getSystemSettings());

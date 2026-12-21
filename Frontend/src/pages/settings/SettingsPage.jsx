@@ -2,6 +2,7 @@ import { usePageData } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
 import VersionPanel from './VersionPanel';
+import PrintingSettings from './printing/PrintingSettings';
 import {
   Settings,
   Save,
@@ -86,10 +87,17 @@ const TABS = [
   },
   {
     id: 'invoice',
-    label: 'الفواتير والطباعة',
-    desc: 'نصوص الفاتورة وحجم الورق',
+    label: 'قوالب الفواتير',
+    desc: 'نصوص الفاتورة وإعدادات القالب العامة',
     icon: Printer,
     fields: ['invoice_header', 'invoice_footer', 'print_settings'],
+  },
+  {
+    id: 'printing',
+    label: 'الطابعات والأجهزة',
+    desc: 'طابعات هذا الجهاز والاختبار',
+    icon: Printer,
+    fields: [],
   },
   {
     id: 'branding',
@@ -484,6 +492,10 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
   const [activeTab, setActiveTab] = useState('general');
+  const [printingVisited, setPrintingVisited] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'printing') setPrintingVisited(true);
+  }, [activeTab]);
   const [pickingFolder, setPickingFolder] = useState(false);
   const [backupRunning, setBackupRunning] = useState(false);
   const [lastBackup, setLastBackup] = useState({ at: '', file: '', size: 0 });
@@ -585,7 +597,7 @@ export default function SettingsPage() {
 
   const handleSave = async (e) => {
     e?.preventDefault?.();
-    if (saving || loading || !isDirty) return;
+    if (saving || loading || !isDirty || activeTab === 'printing') return;
 
     if (saveAppearanceOnly) {
       setSaving(true);
@@ -684,12 +696,12 @@ export default function SettingsPage() {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        saveRef.current();
+        if (activeTab !== 'printing') saveRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [activeTab]);
 
   const handleReset = () => {
     setForm(initialForm);
@@ -1191,6 +1203,7 @@ export default function SettingsPage() {
   const panels = {
     general: renderGeneral,
     invoice: renderInvoice,
+    printing: () => <PrintingSettings />,
     branding: renderBranding,
     appearance: renderAppearance,
     backup: renderBackup,
@@ -1230,7 +1243,7 @@ export default function SettingsPage() {
             <div>
               <h1 className="text-lg font-black text-page-text">إعدادات النظام</h1>
               <p className="text-xs text-page-muted">
-                بيانات المشروع، الفواتير، الهيدر والشعار، والنسخ الاحتياطي
+                بيانات المشروع، الفواتير، الطابعات، المظهر والنسخ الاحتياطي
               </p>
             </div>
           </div>
@@ -1244,7 +1257,7 @@ export default function SettingsPage() {
             )}
             <button
               type="button"
-              disabled={loading || saving || !isDirty}
+              disabled={loading || saving || !isDirty || activeTab === 'printing'}
               onClick={handleReset}
               className="flex h-10 items-center gap-1.5 rounded-lg border border-page-border bg-page-panel px-3.5 text-xs font-bold text-page-secondary hover:bg-page-hover disabled:opacity-40"
             >
@@ -1253,7 +1266,7 @@ export default function SettingsPage() {
             </button>
             <button
               type="submit"
-              disabled={loading || saving || !isDirty}
+              disabled={loading || saving || !isDirty || activeTab === 'printing'}
               title="Ctrl + S"
               className="flex h-10 items-center gap-1.5 rounded-lg bg-page-accent px-5 text-xs font-bold text-page-on-accent hover:bg-page-accent-hover disabled:opacity-40"
             >
@@ -1318,7 +1331,12 @@ export default function SettingsPage() {
             </nav>
 
             {/* محتوى التبويب */}
-            <div className="min-w-0">{panels[activeTab]?.()}</div>
+            <div className="min-w-0">
+              {activeTab !== 'printing' && panels[activeTab]?.()}
+              {(activeTab === 'printing' || printingVisited) && (
+                <div hidden={activeTab !== 'printing'}>{panels.printing()}</div>
+              )}
+            </div>
           </div>
         )}
       </form>

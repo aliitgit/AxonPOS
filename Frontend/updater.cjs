@@ -1,15 +1,13 @@
-const { appendFileSync, mkdirSync, renameSync, statSync } = require('node:fs');
+const { appendFileSync, renameSync, statSync } = require('node:fs');
 const { access, open } = require('node:fs/promises');
-const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const CHECK_INTERVAL = 15 * 60 * 1000;
 const LOG_LIMIT = 1024 * 1024;
 const LOG_TAIL = 24 * 1024;
 
-function createUpdater({ app, updater, publish, stopBackend, startBackend, isQuitting }) {
+function createUpdater({ app, updater, logPath, publish, stopBackend, startBackend, isQuitting }) {
   const supported = app.isPackaged && process.platform === 'win32';
-  const logPath = path.join(app.getPath('userData'), 'logs', 'updater.log');
   let state = {
     appVersion: app.getVersion(),
     status: supported ? 'idle' : 'unsupported',
@@ -30,7 +28,6 @@ function createUpdater({ app, updater, publish, stopBackend, startBackend, isQui
 
   function log(event, detail = '') {
     try {
-      mkdirSync(path.dirname(logPath), { recursive: true });
       if (statSync(logPath, { throwIfNoEntry: false })?.size >= LOG_LIMIT) {
         renameSync(logPath, `${logPath}.1`);
       }

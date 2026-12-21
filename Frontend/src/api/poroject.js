@@ -1,6 +1,6 @@
 export function getApiBaseUrl() {
-  if (import.meta.env.DEV || !window.require) return 'http://localhost:8080';
-  return window.require('electron').ipcRenderer.invoke('backend-url');
+  if (import.meta.env.DEV || !window.axonWindow) return 'http://localhost:8080';
+  return window.axonWindow.getBackendUrl();
 }
 
 export const API_ROUTES = {

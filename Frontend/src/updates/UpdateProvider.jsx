@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { version } from '../../package.json';
 
-const ipc = window.require?.('electron')?.ipcRenderer;
+const ipc = window.axonUpdates;
 const UpdateContext = createContext(null);
 const initialState = { appVersion: version, status: ipc ? 'idle' : 'unsupported' };
 
@@ -24,12 +24,12 @@ export function UpdateProvider({ children }) {
     if (!ipc) return;
     let active = true;
     let receivedEvent = false;
-    const onState = (_event, nextState) => {
+    const onState = (nextState) => {
       receivedEvent = true;
       setState(nextState);
     };
-    ipc.on('updates:state', onState);
-    ipc.invoke('updates:snapshot').then((snapshot) => {
+    const unsubscribe = ipc.subscribe(onState);
+    ipc.snapshot().then((snapshot) => {
       if (active && !receivedEvent) setState(snapshot);
     }).catch((error) => {
       if (active && !receivedEvent) {
@@ -38,11 +38,11 @@ export function UpdateProvider({ children }) {
     });
     return () => {
       active = false;
-      ipc.removeListener('updates:state', onState);
+      unsubscribe();
     };
   }, []);
 
-  const invoke = (action) => ipc?.invoke(`updates:${action}`).catch((error) => {
+  const invoke = (action) => ipc?.[action]().catch((error) => {
     setState((current) => ({ ...current, status: 'error', error: error.message }));
   });
 
@@ -51,7 +51,7 @@ export function UpdateProvider({ children }) {
       state,
       check: () => invoke('check'),
       install: () => invoke('install'),
-      readLog: () => ipc?.invoke('updates:log'),
+      readLog: () => ipc?.log(),
     }}>
       {children}
     </UpdateContext.Provider>

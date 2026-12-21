@@ -2,7 +2,22 @@ import React, { useState, useEffect } from 'react';
 import Login from './pages/login/login';
 import Home from './pages/home/home'; // 👈 استدعاء صفحة الهوم المنفصلة
 
+import SetupPage from './pages/setup/SetupPage';
+import { UpdateProvider } from './updates/UpdateProvider';
+import UpdateProgress from './updates/UpdateProgress';
+
 export default function App() {
+  const [ready, setReady] = useState(false);
+  if (!ready) return <SetupPage onReady={() => setReady(true)} />;
+  return (
+    <UpdateProvider>
+      <AuthFlow />
+      <UpdateProgress />
+    </UpdateProvider>
+  );
+}
+
+function AuthFlow() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
 
