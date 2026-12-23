@@ -14,6 +14,12 @@ export const printingService = {
   settingsAvailable: () => typeof window !== 'undefined' &&
     typeof window.axonPrinting?.getSettings === 'function' &&
     typeof window.axonPrinting?.saveA4Settings === 'function',
+  labelSettings: () => bridge().labelSettings(),
+  saveLabel: options => bridge().saveLabel(options),
+  label: (action,job) => bridge().label(action,job),
+  documentSettings: () => bridge().documentSettings(),
+  saveDocument: options => bridge().saveDocument(options),
+  document: (action,job) => bridge().document(action,job),
   getSettings: () => bridge().getSettings(),
   saveA4Settings: (settings) => bridge().saveA4Settings(settings),
   listPrinters: () => bridge().listPrinters(),

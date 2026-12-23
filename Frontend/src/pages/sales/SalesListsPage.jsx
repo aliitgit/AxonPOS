@@ -39,6 +39,7 @@ import CustomerPrepCard from './components/CustomerPrepCard';
 import SmartItemSearchBar from './components/SmartItemSearchBar';
 import SalesListItemsTable from './components/SalesListItemsTable';
 import SalesListSummaryCard from './components/SalesListSummaryCard';
+import SalesListPrintModal, { paymentLabel } from './SalesListModals/SalesListPrintModal';
 import UnifiedSalesHistoryModal from './SalesListModals/UnifiedSalesHistoryModal';
 import DuplicateItemModal from './SalesListModals/DuplicateItemModal';
 import DeleteSalesListModal from './SalesListModals/DeleteSalesListModal';
@@ -145,6 +146,7 @@ function useAvailablePageHeight(ref) {
 
 export default function SalesListsPage({
   tabId = 'default',
+  active = true,
   onOpenNewSalesTab,
   onOpenRestoredSaleInNewTab,
   initialRestoredSale = null,
@@ -218,7 +220,9 @@ export default function SalesListsPage({
   const [loadingInit, setLoadingInit] = useState(true);
   const [initError, setInitError] = useState('');
   const [reload, setReload] = useState(0);
-  const [saving, setSaving] = useState(false);
+  const [saveAction, setSaveAction] = useState(null);
+  const saving = saveAction !== null;
+  const pendingSearchFocus = useRef(false);
   const [saved, setSaved] = useState(() =>
     initialSavedState?.saved && typeof initialSavedState.saved === 'object'
       ? initialSavedState.saved
@@ -233,6 +237,8 @@ export default function SalesListsPage({
   const [restoringId, setRestoringId] = useState(null);
 
   const searchInputRef = useRef(null);
+  const [printRequest, setPrintRequest] = useState(null);
+  const [uncertainSave, setUncertainSave] = useState(Boolean(initialSavedState?.uncertainSave));
   const busy = useRef(false);
   const toastTimer = useRef(null);
   const historyToken = useRef(0);
@@ -270,6 +276,17 @@ export default function SalesListsPage({
   );
 
 
+  // Wait for the stock refresh and the print dialog before returning to the scanner.
+  useEffect(() => {
+    if (!active || !pendingSearchFocus.current || unavailable || printRequest || historyOpen) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.querySelector('dialog[open]') || searchInputRef.current?.disabled) return;
+      pendingSearchFocus.current = false;
+      searchInputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, unavailable, printRequest, historyOpen, reload]);
+
   const [restoredMeta, setRestoredMeta] = useState(() =>
   initialSavedState?.restoredMeta && typeof initialSavedState.restoredMeta === 'object'
     ? initialSavedState.restoredMeta
@@ -295,6 +312,8 @@ export default function SalesListsPage({
 
   useEffect(() => {
     writeSavedTabState(tabId, {
+      // An interrupted request may already have reached the ledger.
+      uncertainSave: uncertainSave || saving,
       selectedWarehouseId,
       selectedCustomerId,
       customer,
@@ -308,6 +327,8 @@ export default function SalesListsPage({
     });
   }, [
     tabId,
+    saving,
+    uncertainSave,
     invoiceDate,
     listNumber,
     restoredMeta,
@@ -476,6 +497,7 @@ const previousDebt = useMemo(() => {
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (!active || printRequest || settingsOpen || deleteTarget || editLine || document.querySelector('dialog[open]')) return;
       if (e.key === 'F2' && !historyOpen && !duplicatePrompt && !unavailable) {
         e.preventDefault();
         focusSearch();
@@ -483,7 +505,7 @@ const previousDebt = useMemo(() => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [historyOpen, duplicatePrompt, unavailable, focusSearch]);
+  }, [active, printRequest, settingsOpen, deleteTarget, editLine, historyOpen, duplicatePrompt, unavailable, focusSearch]);
 
   function selectCustomer(id) {
     setSelectedCustomerId(id);
@@ -632,6 +654,7 @@ const previousDebt = useMemo(() => {
   }, []);
 
   async function openHistory() {
+    setToast(null);
     setHistoryOpen(true);
     setHistoryLoading(true);
     setHistoryError('');
@@ -835,6 +858,7 @@ const previousDebt = useMemo(() => {
         setInvoiceDate(localDate());
         setRestoredMeta({ id: sale.id, mode: 'copy', invoice_number: sale.invoice_number });
       }
+      setUncertainSave(false);
       setListNumber('');
       setDuplicatePrompt(null);
       setBalanceTick((v) => v + 1);
@@ -960,8 +984,27 @@ const previousDebt = useMemo(() => {
     }
   }
 
-  async function save() {
-    if (unavailable || busy.current) return;
+  function warehouseNames() {
+    return Object.fromEntries(warehouses.map(w=>[idOf(w),w.name ?? w.Name]));
+  }
+  function snapshotInvoice() {
+    const items=lines.map(l=>({item_name:l.item_name,item_code:l.item_code,notes:l.notes,unit_name:l.unit_name,
+      warehouse:l.warehouse_name,quantity:l.quantity,unit_price:l.unit_price,line_total:round2(Number(l.quantity)*Number(l.unit_price))}));
+    const confirmedBalance=selectedCustomerId && !loadingCustomerDebt && customerBalanceInfo?.has_account &&
+      same(customerBalanceInfo.customer_id,selectedCustomerId) && Number.isFinite(customerBalanceInfo.current_balance);
+    return {invoice_number:isEdit?restoredMeta.invoice_number:listNumber,invoice_date:invoiceDate,
+      customer_name:customer.name,customer_phone:customer.phone,customer_address:customer.address,
+      payment_method:paymentLabel(paymentMode),items,count:totals.totalUnits,total_amount:totals.netTotal,
+      amount_received:totals.amountReceived,outstanding_amount:totals.outstandingAmount,
+      previous:confirmedBalance?previousDebt:null,after:confirmedBalance?round2(previousDebt+totals.outstandingAmount):null};
+  }
+
+  async function save(withPrint = false, printOptions = null) {
+    if (!active || unavailable || busy.current || (printRequest && !printOptions)) return;
+    function report(message) {
+      if (printOptions) return { error: message };
+      showToast(message, 'error');
+    }
     const issue = validateSalesList({
       lines,
       totals,
@@ -972,13 +1015,12 @@ const previousDebt = useMemo(() => {
       isEditing: isEdit,
     });
     if (issue) {
-      showToast(issue, 'error');
-      return;
+      return report(issue);
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) {
-      showToast('حدد تاريخ القائمة.', 'error');
-      return;
+      return report('حدد تاريخ القائمة.');
     }
+    if (uncertainSave && !window.confirm('نتيجة الحفظ السابق غير مؤكدة. هل تحققت من السجل وتريد الحفظ مرة أخرى؟')) return;
     if (
       isEdit &&
       !window.confirm(
@@ -989,7 +1031,8 @@ const previousDebt = useMemo(() => {
     }
 
     busy.current = true;
-    setSaving(true);
+    setSaveAction(withPrint ? 'print' : 'sale');
+    setToast(null);
 
     try {
       const manualNumber = !restoredMeta ? listNumber.trim() : '';
@@ -1031,33 +1074,79 @@ const previousDebt = useMemo(() => {
         })),
       };
 
+      const snapshot = snapshotInvoice();
+      const names = warehouseNames();
       const res = unwrap(
         isEdit ? await updateSalesList(restoredMeta.id, payload) : await createSalesList(payload)
       );
-      if (res?.success !== true) throw new Error(res?.message || 'لم يؤكد الخادم الحفظ.');
+      if (res?.success === false) {
+        setUncertainSave(false);
+        return report(res.message || 'لم يتم حفظ القائمة. راجع البيانات وأعد المحاولة.');
+      }
+      if (res?.success !== true) throw new Error('لم يؤكد الخادم الحفظ.');
 
-      const num = res.invoice_number || restoredMeta?.invoice_number || '';
+      const id = isEdit ? restoredMeta.id : res.sale_id;
+      const number = res.invoice_number || (isEdit ? restoredMeta.invoice_number : '');
+      const receipt = {
+        id,
+        source: isEdit ? 'edit' : 'sale',
+        warehouses: names,
+        printOptions,
+        snapshot: {
+          ...snapshot,
+          invoice_number: number,
+          after: res.new_customer_balance ?? (isEdit ? snapshot.after : null),
+        },
+      };
       resetPage();
       setReload((v) => v + 1);
       setBalanceTick((v) => v + 1);
-      showToast(
-        isEdit
-          ? `تم تعديل القائمة رقم ${num} وتسوية المخزون وحساب الزبون.`
-          : `تم حفظ قائمة البيع رقم ${num} وتفريغ الصفحة لبدء قائمة جديدة.`
-      );
-      focusSearch();
-    } catch (e) {
-      showToast(
-        `${e.message || 'تعذر حفظ القائمة.'} تحقق من السجل قبل إعادة الحفظ عند انقطاع الاتصال.`,
-        'error'
-      );
+      pendingSearchFocus.current = true;
+      if (withPrint && id) {
+        setPrintRequest(receipt);
+      } else {
+        setPrintRequest(null);
+        if (withPrint) showToast('تم الحفظ. راجع القوائم السابقة للطباعة لأن رقم السجل لم يصل.', 'warning');
+        else showReceipt(receipt);
+      }
+    } catch (error) {
+      if (error.status === 0 || error.status === 408 || error.status >= 500 || error.status == null) {
+        setUncertainSave(true);
+        return report('تعذر تأكيد الحفظ. راجع القوائم السابقة قبل تكرار البيع.');
+      }
+      return report(error.message || 'تعذر حفظ القائمة.');
     } finally {
       busy.current = false;
-      setSaving(false);
+      setSaveAction(null);
+    }
+  }
+
+  function showReceipt(receipt, printed = false) {
+    const number = receipt.snapshot.invoice_number || receipt.id || '';
+    const message = receipt.source === 'edit' ? 'تم حفظ التعديلات' : 'تم حفظ البيع';
+    const action = receipt.id ? {
+      label: printed ? 'إعادة الطباعة' : 'طباعة',
+      run: () => {
+        if (busy.current) return;
+        setToast(null);
+        setPrintRequest({ ...receipt, source: 'history', printOptions: null });
+      },
+    } : null;
+    showToast(message + (number ? ' · قائمة ' + number : '') + (printed ? ' · أُرسلت للطابعة' : ''), 'success', action);
+  }
+
+  function closePrint(printed = false) {
+    setPrintRequest(null);
+    pendingSearchFocus.current = true;
+    if (printRequest.source === 'sale' || printRequest.source === 'edit') {
+      showReceipt(printRequest, printed);
+    } else if (printed) {
+      showToast('أُرسلت القائمة إلى الطابعة.');
     }
   }
 
   function resetPage() {
+    setUncertainSave(false);
     clearSavedTabState(tabId);
     setSaved(null);
     setLines([]);
@@ -1087,12 +1176,17 @@ const previousDebt = useMemo(() => {
   }
 
   function print(mode) {
-    if (!lines.length || saving) return;
+    if (!lines.length || busy.current || (mode !== 'picking' && (printRequest || unavailable))) return;
     const invalid = lines.some(
       (l) => !validNumber(l.quantity) || Number(l.quantity) <= 0 || !validNumber(l.unit_price)
     );
     if (invalid) {
       showToast('صحح الكميات والأسعار قبل الطباعة.', 'error');
+      return;
+    }
+    if(mode!=='picking') {
+      setToast(null);
+      setPrintRequest({ source: 'preview', snapshot: snapshotInvoice() });
       return;
     }
     try {
@@ -1233,6 +1327,7 @@ const previousDebt = useMemo(() => {
 
           <button
             type="button"
+            disabled={saving}
             onClick={openNewSalesListTab}
             title="فتح قائمة بيع جديدة في تبويب مستقل"
             className={`${TOP_BTN_CLASS} border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100/70`}
@@ -1243,6 +1338,14 @@ const previousDebt = useMemo(() => {
         </div>
       </header>
 
+      {uncertainSave && !saving && (
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          لم يصل تأكيد البيع. تحقق من السجل قبل الحفظ مرة أخرى.
+          {hasPermission('VIEW_SALES_LIST') && (
+            <button type="button" disabled={locked} className="font-bold underline" onClick={openHistory}>مراجعة السجل</button>
+          )}
+        </div>
+      )}
       {initError && (
         <div
           role="alert"
@@ -1316,7 +1419,7 @@ const previousDebt = useMemo(() => {
         }}
         partialPaidInput={partialPaidInput}
         onPartialPaidInputChange={setPartialPaidInput}
-        saving={saving}
+        saveAction={saveAction}
         saved={saved}
         disabled={unavailable}
         onSave={save}
@@ -1330,6 +1433,16 @@ const previousDebt = useMemo(() => {
         isEditing={isEdit}
       />
 
+      {active && printRequest && (
+        <SalesListPrintModal
+          key={printRequest.source}
+          request={printRequest}
+          onClose={closePrint}
+          onPicking={printRequest.source === 'preview' ? () => print('picking') : undefined}
+          onCommit={printRequest.source === 'preview' ? options => save(true, options) : undefined}
+          isEditing={isEdit}
+        />
+      )}
       <UnifiedSalesHistoryModal
         open={historyOpen}
         onClose={closeHistory}
@@ -1339,6 +1452,20 @@ const previousDebt = useMemo(() => {
         restoringId={restoringId}
         error={historyError}
         onRetry={openHistory}
+        onPrintSale={(sale) => {
+          if (!hasPermission('VIEW_SALES_LIST')) return;
+          setHistoryOpen(false);
+          setPrintRequest({
+            source: 'history',
+            id: sale.id,
+            warehouses: warehouseNames(),
+            snapshot: {
+              customer_name: sale.customer_name,
+              customer_address: sale.customer_address,
+              customer_phone: sale.customer_phone,
+            },
+          });
+        }}
         onDeleteSale={requestDelete}
         canRestore={!unavailable}
       />

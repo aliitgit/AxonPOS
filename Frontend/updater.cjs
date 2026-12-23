@@ -6,7 +6,7 @@ const CHECK_INTERVAL = 15 * 60 * 1000;
 const LOG_LIMIT = 1024 * 1024;
 const LOG_TAIL = 24 * 1024;
 
-function createUpdater({ app, updater, logPath, publish, stopBackend, startBackend, isQuitting }) {
+function createUpdater({ app, updater, logPath, publish, stopBackend, startBackend, isQuitting, canInstall = () => true, canAutoInstall = canInstall }) {
   const supported = app.isPackaged && process.platform === 'win32';
   let state = {
     appVersion: app.getVersion(),
@@ -59,7 +59,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
 
   if (supported) {
     updater.autoDownload = true;
-    updater.autoInstallOnAppQuit = true;
+    updater.autoInstallOnAppQuit = canAutoInstall();
     updater.on('checking-for-update', () => {
       log('checking-for-update', checkSource);
       setState({
@@ -82,7 +82,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
     });
     updater.on('update-downloaded', ({ version }) => {
       log('update-downloaded', version);
-      updater.autoInstallOnAppQuit = true;
+      updater.autoInstallOnAppQuit = canAutoInstall();
       setState({ status: 'ready', version, percent: 100, ready: true });
     });
     updater.on('update-not-available', ({ version }) => {
@@ -108,7 +108,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
   }
 
   async function install() {
-    if (!state.ready || applying || isQuitting()) return;
+    if (!state.ready || applying || isQuitting() || !canInstall()) return;
     applying = true;
     backendStopped = false;
     log('install-requested', state.version);

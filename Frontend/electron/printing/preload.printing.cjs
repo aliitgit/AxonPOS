@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('axonPrinting', {
+  labelSettings: () => ipcRenderer.invoke('axon:printing:label-settings'),
+  saveLabel: options => ipcRenderer.invoke('axon:printing:save-label', options),
+  label: (action,job) => ipcRenderer.invoke('axon:printing:label', action,job),
+  documentSettings: () => ipcRenderer.invoke('axon:printing:document-settings'),
+  saveDocument: options => ipcRenderer.invoke('axon:printing:save-document', options),
+  document: (action,job) => ipcRenderer.invoke('axon:printing:document', action,job),
   getSettings: () => ipcRenderer.invoke('axon:printing:get-settings'),
   saveA4Settings: (options) => ipcRenderer.invoke('axon:printing:save-a4', options),
   listPrinters: () => ipcRenderer.invoke('axon:printing:list'),
@@ -12,6 +18,26 @@ contextBridge.exposeInMainWorld('axonWindow', {
   toggleMaximize: () => ipcRenderer.send('window-max'),
   close: () => ipcRenderer.send('window-close'),
   getBackendUrl: () => ipcRenderer.invoke('backend-url'),
+});
+
+contextBridge.exposeInMainWorld('axonLicense', {
+  status: () => ipcRenderer.invoke('axon:license:status'),
+  recheck: () => ipcRenderer.invoke('axon:license:recheck'),
+  subscribe: callback => {
+    const listener = (_, state) => callback(state);
+    ipcRenderer.on('axon:license:state', listener);
+    return () => ipcRenderer.removeListener('axon:license:state', listener);
+  },
+});
+
+contextBridge.exposeInMainWorld('axonSchema', {
+  snapshot: () => ipcRenderer.invoke('axon:schema:snapshot'),
+  retry: () => ipcRenderer.invoke('axon:schema:retry'),
+  subscribe: callback => {
+    const listener = (_, state) => callback(state);
+    ipcRenderer.on('axon:schema:state', listener);
+    return () => ipcRenderer.removeListener('axon:schema:state', listener);
+  },
 });
 
 contextBridge.exposeInMainWorld('axonUpdates', {

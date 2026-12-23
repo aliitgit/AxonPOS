@@ -14,6 +14,9 @@ dist/
 .env.*
 !.env.example
 *.log
+*.pem
+*.key
+axon.license
 npm-debug.log*
 Thumbs.db
 Desktop.ini

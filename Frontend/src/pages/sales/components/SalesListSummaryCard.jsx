@@ -17,7 +17,7 @@ export default function SalesListSummaryCard({
   onPaymentModeChange,
   partialPaidInput,
   onPartialPaidInputChange,
-  saving,
+  saveAction,
   saved,
   disabled,
   onSave,
@@ -29,6 +29,7 @@ export default function SalesListSummaryCard({
   loadingCustomerDebt = false,
   isEditing = false,
 }) {
+  const saving = Boolean(saveAction);
   const paid = Number(partialPaidInput);
   const partialIssue =
     paymentMode === 'partial' && !saved && hasLines
@@ -46,8 +47,11 @@ export default function SalesListSummaryCard({
   const prevDebtSafe = hasRegisteredCustomer ? round2(Number(previousDebt) || 0) : 0;
   const currentRemaining = round2(Math.max(0, Number(totals.outstandingAmount) || 0));
   const totalDebtAfterList = round2(prevDebtSafe + currentRemaining);
+  const balanceReady = hasRegisteredCustomer && !loadingCustomerDebt && customerBalanceInfo?.has_account &&
+    String(customerBalanceInfo.customer_id) === String(selectedCustomerId) &&
+    Number.isFinite(customerBalanceInfo.current_balance);
   const showCombinedDebt =
-    hasRegisteredCustomer &&
+    balanceReady &&
     (paymentMode === 'credit' || paymentMode === 'partial' || prevDebtSafe !== 0);
   const noAccount =
     hasRegisteredCustomer && !loadingCustomerDebt && customerBalanceInfo?.has_account === false;
@@ -85,6 +89,7 @@ export default function SalesListSummaryCard({
           <span className="text-[11px] text-slate-500">المدفوع · د.ع</span>
           {paymentMode === 'partial' && !saved ? (
             <input
+              autoFocus
               aria-label="المبلغ المدفوع"
               type="number"
               min="0"
@@ -129,7 +134,7 @@ export default function SalesListSummaryCard({
               {loadingCustomerDebt ? (
                 <Loader2 className="h-4 w-4 animate-spin text-teal-700" />
               ) : (
-                fmt(Math.abs(prevDebtSafe))
+                balanceReady ? fmt(Math.abs(prevDebtSafe)) : '—'
               )}
             </div>
           </div>
@@ -164,37 +169,37 @@ export default function SalesListSummaryCard({
           <button
             type="button"
             className={btn}
-            disabled={!hasLines || saving}
+            disabled={disabled || !hasLines || saving}
             onClick={() => onPrint('full')}
-            title="طباعة القائمة المالية"
-          >
-            <Printer className="h-4 w-4" />
-            طباعة
-          </button>
-          <button
-            type="button"
-            className={btn}
-            disabled={!hasLines || saving}
-            onClick={() => onPrint('picking')}
-            title="طباعة المواد والكميات دون أسعار"
+            title="معاينة وطباعة القائمة الحالية دون حفظ"
           >
             <FileText className="h-4 w-4" />
-            مواد فقط
+            طباعة فقط
           </button>
           <button
             type="button"
-            onClick={onSave}
+            className={btn + ' border-teal-300 bg-teal-50 text-teal-800 hover:bg-teal-100'}
+            disabled={disabled || !hasLines || saving}
+            onClick={() => onSave(true)}
+            title="حفظ القائمة أولاً ثم طباعتها"
+          >
+            {saveAction === 'print' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+            {saveAction === 'print' ? 'جارٍ الحفظ…' : isEditing ? 'حفظ وطباعة' : 'بيع وطباعة'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onSave(false)}
             disabled={disabled || !hasLines}
             className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
           >
-            {saving ? (
+            {saveAction === 'sale' ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : saved ? (
               <CheckCircle2 className="h-4 w-4" />
             ) : (
               <Save className="h-4 w-4" />
             )}
-            {saved ? 'تم الحفظ' : saving ? 'جارٍ الحفظ' : isEditing ? 'حفظ التعديلات' : 'حفظ القائمة'}
+            {saved ? 'تم الحفظ' : saveAction === 'sale' ? 'جارٍ الحفظ' : isEditing ? 'حفظ التعديلات' : 'بيع فقط'}
           </button>
         </div>
       </div>

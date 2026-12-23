@@ -1,3 +1,4 @@
+import {BarcodeTab} from '../../items/printing/barcodeTab';
 import React, { useState, useEffect } from 'react';
 import { X, Trash2, Delete, Check } from 'lucide-react';
 
@@ -10,6 +11,7 @@ export default function NumbersModal({
   mode = 'quantity', // 'quantity' | 'price'
   onConfirm,
 }) {
+  const active = React.useContext(BarcodeTab);
   const [draft, setDraft] = useState('');
   // لتفريغ الرقم القديم تلقائياً عند أول ضغطة رقم (مثل الآلة الحاسبة)
   const [isPristine, setIsPristine] = useState(true);
@@ -79,7 +81,7 @@ export default function NumbersModal({
 
   // دعم الكيبورد الفيزيائي أثناء فتح المودل
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !active) return;
 
     const handleKeyDown = (e) => {
       if (e.key >= '0' && e.key <= '9') {

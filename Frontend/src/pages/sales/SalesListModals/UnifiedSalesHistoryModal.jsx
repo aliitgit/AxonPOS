@@ -18,6 +18,7 @@ export default function UnifiedSalesHistoryModal({
   error,
   onRetry,
   onDeleteSale,
+  onPrintSale,
   canRestore = true,
 }) {
   const [query, setQuery] = useState('');
@@ -246,6 +247,7 @@ export default function UnifiedSalesHistoryModal({
                       </td>
                       <td>
                         <div className="flex items-center gap-1.5">
+                          {s.sale_source==='sales_list' && hasPermission('VIEW_SALES_LIST') && <button type="button" disabled={!!restoringId} onClick={()=>onPrintSale(s)} className="rounded border px-2 py-1 text-xs">طباعة</button>}
                         {hasPermission('EDIT_SALE') && (
   <button
     type="button"

@@ -149,7 +149,7 @@ const getStoredTabs = () => {
   ];
 };
 
-export default function CasherPos({ onClose, onCompleteSale }) {
+export default function CasherPos({ onClose, onCompleteSale, active = true }) {
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [selectedCatID, setSelectedCatID] = useState(null);
@@ -270,6 +270,7 @@ const warehouseItems = useMemo(() => {
 
   // ⌨️ اختصار F3
   useEffect(() => {
+    if (!active) return;
     const handleGlobalKeyDown = (event) => {
       if (event.key === 'F3') {
         event.preventDefault();
@@ -284,7 +285,7 @@ const warehouseItems = useMemo(() => {
     return () => {
       window.removeEventListener('keydown', handleGlobalKeyDown);
     };
-  }, []);
+  }, [active]);
 
   const playAlarmSound = () => {
     try {

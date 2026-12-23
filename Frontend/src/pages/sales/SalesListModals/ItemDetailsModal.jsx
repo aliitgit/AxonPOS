@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import {BarcodeTab, barcodeSnapshot, registeredCodes} from '../../items/printing/barcodeTab';
 import Select from 'react-select';
 import { X, Edit3, Save, AlertTriangle, Package, Lock, Loader2, Plus, Printer, Trash2 } from 'lucide-react';
 import { getItemById, updateItem } from '../../../api/items/itemapi';
@@ -132,6 +133,7 @@ export default function ItemDetailsModal({
   suppliers: propSuppliers,
   warehouses: propWarehouses,
 }) {
+  const openBarcode = React.useContext(BarcodeTab);
   const itemId = lineItem?.itemId ?? lineItem?.item_id ?? null;
 
   const [tab, setTab] = useState('basic');
@@ -192,8 +194,8 @@ export default function ItemDetailsModal({
           isDefault: !!pkg.is_default_sale,
           purchase: pkg.purchase_price != null ? String(pkg.purchase_price) : '',
           sell: pkg.sell_price != null ? String(pkg.sell_price) : '',
-          barcodes: asArray(pkg.barcodes).filter(Boolean),
-          sel: asArray(pkg.barcodes).filter(Boolean).length ? 0 : -1,
+          barcodes: registeredCodes(pkg).filter(Boolean),
+          sel: registeredCodes(pkg).filter(Boolean).length ? 0 : -1,
           draft: '',
         })));
         setStock({
@@ -225,7 +227,7 @@ export default function ItemDetailsModal({
   }, [isOpen, itemId]);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen || !openBarcode) return undefined;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const handleKeyDown = (event) => {
@@ -236,7 +238,7 @@ export default function ItemDetailsModal({
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose, saving]);
+  }, [isOpen, onClose, saving, openBarcode]);
 
   const selectOptions = useMemo(() => ({
     categories: asArray(lists.categories).map((c) => ({ value: getRecordId(c, 'category_id'), label: c?.name || '' })).filter((o) => o.value !== ''),
@@ -244,7 +246,7 @@ export default function ItemDetailsModal({
     warehouses: asArray(lists.warehouses).map((w) => ({ value: getRecordId(w, 'warehouse_id'), label: w?.name || '' })).filter((o) => o.value !== ''),
   }), [lists]);
 
-  if (!isOpen || !lineItem) return null;
+  if (!isOpen || !lineItem || !openBarcode) return null;
 
   const smallestUnitName = pkgs.length ? pkgs[pkgs.length - 1].unitName : '';
   const nameError = showErrors && !general?.name?.trim() ? 'اسم المادة مطلوب' : '';
@@ -288,31 +290,11 @@ export default function ItemDetailsModal({
     }));
   };
 
-  // طباعة ملصق الباركود المحدد (يحتاج اتصالاً بالإنترنت لتحميل مكتبة الرسم، وإلا يُطبع الرقم نصاً)
   const printBarcode = (pkg) => {
-    const code = pkg.barcodes[pkg.sel];
-    if (!code) return;
-    const win = window.open('', '_blank', 'width=420,height=360');
-    if (!win) {
-      setSaveError('اسمح بالنوافذ المنبثقة لتتمكن من الطباعة.');
-      return;
+    const packages = pkgs.map(p => ({...p, sell:toNum(p.sell)}));
+    if (!openBarcode(barcodeSnapshot(itemId, general, packages, pkgs.indexOf(pkg), pkg.barcodes[pkg.sel] || ''))) {
+      setBarcodeMessage(pkg.id, 'أغلق تبويباً لفتح طباعة الباركود.');
     }
-    const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const codeJson = JSON.stringify(code).replace(/</g, '\\u003c');
-    win.document.write(`<!doctype html><html dir="rtl"><head><meta charset="utf-8"><title>باركود</title>
-<style>@page{size:50mm 30mm;margin:2mm}body{margin:0;font-family:sans-serif;text-align:center}
-.n{font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.u{font-size:10px;color:#444}svg{width:100%;height:15mm}.t{font:11px monospace;direction:ltr}</style></head>
-<body><div class="n">${esc(general?.name || '')}</div><div class="u">${esc(pkg.unitName)}</div>
-<svg id="b"></svg><div class="t">${esc(code)}</div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"><\/script>
-<script>
-var c=${codeJson};
-try{JsBarcode("#b",c,{format:"EAN13",displayValue:false,margin:0,height:50});}
-catch(e){try{JsBarcode("#b",c,{format:"CODE128",displayValue:false,margin:0,height:50});}catch(e2){}}
-window.onload=function(){setTimeout(function(){window.print();},200);};
-<\/script></body></html>`);
-    win.document.close();
   };
 
   // تعديل الكمية من سطر وحدة: القيمة الجديدة تمثل الرصيد الكلي بوحدة هذا السطر
@@ -700,8 +682,9 @@ const code = general.code.trim();
                             </button>
                             <button
                               type="button"
+                              title={`طباعة ليبل ${pkg.unitName}`}
                               onClick={() => printBarcode(pkg)}
-                              disabled={saving || !hasSel}
+                              disabled={saving}
                               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-40"
                             >
                               <Printer className="h-4 w-4" /> طباعة

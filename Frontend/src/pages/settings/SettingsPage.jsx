@@ -1203,7 +1203,7 @@ export default function SettingsPage() {
   const panels = {
     general: renderGeneral,
     invoice: renderInvoice,
-    printing: () => <PrintingSettings />,
+    printing: () => <PrintingSettings project={form} />,
     branding: renderBranding,
     appearance: renderAppearance,
     backup: renderBackup,

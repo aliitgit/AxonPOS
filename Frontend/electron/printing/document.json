@@ -1,0 +1,67 @@
+{
+  "papers": {
+    "A3": [
+      297,
+      420
+    ],
+    "A4": [
+      210,
+      297
+    ],
+    "A5": [
+      148,
+      210
+    ],
+    "A6": [
+      105,
+      148
+    ],
+    "Letter": [
+      215.9,
+      279.4
+    ],
+    "Legal": [
+      215.9,
+      355.6
+    ]
+  },
+  "header": {
+    "header": "الهيدر بالكامل",
+    "show_banner": "البانر",
+    "show_logo": "الشعار",
+    "project_name": "اسم المشروع",
+    "show_phone": "هاتف المشروع",
+    "show_address": "عنوان المشروع",
+    "invoice_header": "الترويسة"
+  },
+  "meta": {
+    "invoice_number": "رقم القائمة",
+    "invoice_date": "تاريخ القائمة",
+    "customer_name": "حضرة السيد",
+    "customer_phone": "هاتف",
+    "customer_address": "العنوان",
+    "payment_method": "طريقة الدفع"
+  },
+  "columns": {
+    "sequence": "ت",
+    "item_name": "المادة",
+    "item_code": "كود المادة",
+    "unit_name": "التعبئة",
+    "quantity": "العدد",
+    "unit_price": "السعر",
+    "line_total": "المجموع",
+    "notes": "الملاحظات",
+    "warehouse": "المخزن"
+  },
+  "summary": {
+    "total_amount": "المجموع",
+    "amount_received": "الواصل",
+    "outstanding_amount": "الباقي",
+    "previous": "الطلب السابق",
+    "after": "الطلب الكلي",
+    "count": "عدد المواد",
+    "invoice_footer": "التذييل",
+    "signature": "التوقيع",
+    "pages": "ترقيم الصفحات"
+  }
+}

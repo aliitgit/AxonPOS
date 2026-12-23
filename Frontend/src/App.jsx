@@ -4,15 +4,17 @@ import Home from './pages/home/home'; // 👈 استدعاء صفحة الهوم
 
 import SetupPage from './pages/setup/SetupPage';
 import { UpdateProvider } from './updates/UpdateProvider';
-import UpdateProgress from './updates/UpdateProgress';
+import LicenseGate from './licensing/LicenseGate';
+import DatabaseGate from './updates/DatabaseGate';
 
 export default function App() {
   const [ready, setReady] = useState(false);
   if (!ready) return <SetupPage onReady={() => setReady(true)} />;
   return (
     <UpdateProvider>
-      <AuthFlow />
-      <UpdateProgress />
+      <DatabaseGate>
+        {(ready) => <LicenseGate ready={ready}><AuthFlow /></LicenseGate>}
+      </DatabaseGate>
     </UpdateProvider>
   );
 }

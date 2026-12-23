@@ -52,6 +52,9 @@ export async function apiRequest(path, { method = 'GET', body, headers = {} } = 
   }
 
   if (!response.ok) {
+    if (response.status === 423 && data?.code === 'LICENSE_REQUIRED') {
+      window.dispatchEvent(new Event('axon:license-required'));
+    }
     // 401 مع وجود توكن = انتهت صلاحية الـ JWT أو صار غير صالح
     // (عند فشل تسجيل الدخول نفسه لا يوجد توكن، فلا نلمس شيئاً)
     if (response.status === 401 && token) {

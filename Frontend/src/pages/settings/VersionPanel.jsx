@@ -1,11 +1,39 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, Download, RefreshCw } from 'lucide-react';
+import { useLicense } from '../../licensing/LicenseGate';
 import { getSystemHealth } from '../../api/settings/systemSettingsApi';
 import { UpdateBar } from '../../updates/UpdateProgress';
 import { updateStatusText, useUpdates } from '../../updates/UpdateProvider';
 
 const primaryButton = 'inline-flex items-center gap-2 rounded-lg bg-page-accent px-3.5 py-2 text-xs font-bold text-page-on-accent hover:bg-page-accent-hover disabled:opacity-50';
 const secondaryButton = 'inline-flex items-center gap-2 rounded-lg border border-page-border px-3.5 py-2 text-xs font-bold text-page-text hover:bg-page-hover disabled:opacity-50';
+
+function LicenseDetails() {
+  const license = useLicense();
+  const date = value => value ? new Date(value).toLocaleDateString('ar-IQ', {dateStyle:'long'}) : '—';
+  return (
+    <section className="border-t border-page-border pt-4" aria-labelledby="license-info">
+      <h3 id="license-info" className="mb-3 text-sm font-extrabold text-page-text">الترخيص والتفعيل</h3>
+      <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ['حالة الترخيص', license.valid ? 'مفعّل' : 'غير مفعّل'],
+          ['رقم الترخيص', license.license_id],
+          ['اسم العميل', license.customer],
+          ['نوع الترخيص', license.expires_at ? 'محدّد المدة' : 'دائم'],
+          ['تاريخ الإصدار', date(license.issued_at)],
+          ['تاريخ الانتهاء', license.expires_at ? date(license.expires_at) : 'بدون انتهاء'],
+          ['مفتاح الحماية', license.key_type === 'USB' ? 'فلاشة USB' : license.key_type],
+          ['اتصال USB', license.usb_connected ? 'متصل' : 'غير متصل'],
+        ].map(([label, value]) => (
+          <div key={label} className="min-w-0 rounded-xl border border-page-border bg-page-subtle px-3.5 py-3">
+            <dt className="text-xs text-page-muted">{label}</dt>
+            <dd className="mt-1 text-sm font-bold break-words text-page-text"><bdi>{value || '—'}</bdi></dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
 
 export default function VersionPanel() {
   const { state, check, install, readLog } = useUpdates();
@@ -49,10 +77,11 @@ export default function VersionPanel() {
           <RefreshCw className="size-4" /> تحديث حالة الخدمة
         </button>
       </header>
-      <dl className="grid gap-2 sm:grid-cols-3">
+      <dl className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {[
           ['إصدار التطبيق', <bdi>{state.appVersion}</bdi>],
           ['إصدار الباك إند', <bdi>{health?.backend_version || '—'}</bdi>],
+          ['إصدار بنية البيانات', <bdi>{health?.schema_version || '—'}</bdi>],
           ['قاعدة البيانات', <span className={health?.db ? 'text-page-accent-text' : undefined}>{dbStatus}</span>],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl border border-page-border bg-page-subtle px-3.5 py-3">
@@ -61,6 +90,8 @@ export default function VersionPanel() {
           </div>
         ))}
       </dl>
+
+      <LicenseDetails />
 
       <div className="space-y-3 border-t border-page-border pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

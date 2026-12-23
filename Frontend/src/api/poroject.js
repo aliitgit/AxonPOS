@@ -1,5 +1,5 @@
 export function getApiBaseUrl() {
-  if (import.meta.env.DEV || !window.axonWindow) return 'http://localhost:8080';
+  if (!window.axonWindow?.getBackendUrl) return 'http://localhost:8080';
   return window.axonWindow.getBackendUrl();
 }
 

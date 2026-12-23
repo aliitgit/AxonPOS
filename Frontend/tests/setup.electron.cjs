@@ -51,6 +51,8 @@ async function run() {
     registerPrinterIpc(context);
     const updater = createUpdater({ app, logPath: path.join(paths.getLogsPath(), 'updater.log') });
     ipcMain.handle('updates:snapshot', updater.snapshot);
+    ipcMain.handle('axon:license:status', () => ({valid:true,state:'active'}));
+    ipcMain.handle('axon:schema:snapshot', () => ({status:'ready'}));
   } });
   const evaluate = script => win.webContents.executeJavaScript(script);
   async function until(condition) {
@@ -97,8 +99,11 @@ async function run() {
   if (printers.length) {
     await evaluate('window.axonPrinting.saveA4Settings(' + JSON.stringify({ ...options, deviceName: printers[0].name }) + ')');
   }
+  const files=[paths.bootstrapFile,paths.getPrinterSettingsPath()].filter(file=>fs.existsSync(file));
+  const saved=files.map(f=>fs.readFileSync(f));
   await win.loadFile(index);
   await until("!!document.querySelector('input[type=password]')");
+  assert.deepEqual(files.map(f=>fs.readFileSync(f)),saved);
   assert.equal(starts, 1);
   if (printers.length) assert.equal((await evaluate('window.axonPrinting.getSettings()')).a4.deviceName, printers[0].name);
   assert.equal((await evaluate('window.axonUpdates.snapshot()')).status, 'unsupported');

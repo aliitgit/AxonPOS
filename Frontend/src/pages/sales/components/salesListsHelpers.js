@@ -210,6 +210,10 @@ export function mergeLines(previous, incoming) {
   return result;
 }
 
+export function sumQuantities(lines) {
+  return lines.reduce((sum, line) => sum + Math.max(0, Number(line.quantity) || 0), 0);
+}
+
 export function totalsFor(lines, mode, partial) {
   const subtotal = round2(
     lines.reduce(
@@ -228,7 +232,7 @@ export function totalsFor(lines, mode, partial) {
 
   return {
     itemsCount: lines.length,
-    totalUnits: lines.reduce((s, l) => s + Math.max(0, Number(l.quantity) || 0), 0),
+    totalUnits: sumQuantities(lines),
     subtotal,
     netTotal: subtotal,
     amountReceived: received,
@@ -366,11 +370,11 @@ export function printSalesList({ lines, totals, customer, warehouse, mode, saved
     add('h1', picking ? 'قائمة المواد والكميات' : 'قائمة البيع');
     add(
       'p',
-      `${saved ? `رقم القائمة: ${saved.invoice_number}` : 'مسودة غير محفوظة'} · التاريخ: ${
+      `${saved?.invoice_number ? `رقم القائمة: ${saved.invoice_number} · ` : ''}التاريخ: ${
         date || saved?.date || localDate()
       }`
     );
-    add('p', `المخزن: ${warehouse || '—'} · الزبون: ${customer.name || 'زبون نقدي'}`);
+    add('p', `الزبون: ${customer.name || 'زبون نقدي'}`);
     add('p', `الهاتف: ${customer.phone || '—'} · العنوان: ${customer.address || '—'}`);
 
     const table = add('table', '');
@@ -378,6 +382,7 @@ export function printSalesList({ lines, totals, customer, warehouse, mode, saved
     const headers = picking
       ? ['#', 'المادة', 'التعبئة', 'الكمية', 'ملاحظات']
       : ['#', 'المادة', 'التعبئة', 'الكمية', 'السعر', 'الإجمالي', 'ملاحظات'];
+    headers.push('المخزن');
     headers.forEach((t) => add('th', t, head));
 
     const tbody = add('tbody', '', table);
@@ -387,7 +392,7 @@ export function printSalesList({ lines, totals, customer, warehouse, mode, saved
       if (!picking) {
         cells.push(fmt(l.unit_price), fmt(round2(Number(l.quantity) * Number(l.unit_price))));
       }
-      cells.push(l.notes || '—');
+      cells.push(l.notes || '—', l.warehouse_name || warehouse || '—');
       cells.forEach((v) => add('td', String(v), row));
     });
 

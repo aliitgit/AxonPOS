@@ -23,11 +23,14 @@ import SalesReportPage from '../report/SalesReportPage';
 import DebtsReportPage from '../report/DebtReportPage';
 import WarehouseCountPage from '../warehouses/WarehouseCountPage';
 import UserCashboxReportPage from '../report/UserCashboxReportPage';
+import { BarcodeTab } from '../items/printing/barcodeTab';
+import ItemBarcodePrintPage from '../items/printing/ItemBarcodePrintPage';
 import SalesListsPage from '../sales/SalesListsPage';
 import SettingsPage from '../settings/SettingsPage';
 import { hasPermission } from '../../utils/permissionHelper';
 
 import {
+  Barcode,
   ShoppingCart,
   Layers,
   MapPin,
@@ -352,34 +355,8 @@ export default function Home() {
     }
 
     if (openTabs.length >= MAX_TABS) {
-      if (forceNew) {
-        notifyTabLimit();
-        return false;
-      }
-      const nonFixedIdx = openTabs.findIndex((t) => !t.fixed);
-      if (nonFixedIdx < 0) {
-        notifyTabLimit();
-        return false;
-      }
-      const nextNum = item.id === 'sales' && !customTitle ? getNextSalesTabNumber(openTabs) : null;
-      const tabId =
-        item.id === 'sales' && (forceNew || customTitle)
-          ? `${item.id}-${nextNum || 'edit'}-${Date.now().toString(36)}`
-          : item.id;
-      const tabTitle = customTitle || (nextNum ? `${item.title} #${nextNum}` : item.title);
-      const replacedTab = {
-        id: tabId,
-        moduleId: item.id,
-        title: tabTitle,
-        icon: item.icon,
-        ...(nextNum ? { tabNumber: nextNum } : {}),
-        ...(restoredSale ? { restoredSale } : {}),
-      };
-      const updated = [...openTabs];
-      updated[nonFixedIdx] = replacedTab;
-      setOpenTabs(updated);
-      setActiveTab(tabId);
-      return true;
+      notifyTabLimit();
+      return false;
     }
 
     const nextNum = item.id === 'sales' && !customTitle ? getNextSalesTabNumber(openTabs) : null;
@@ -416,8 +393,21 @@ export default function Home() {
     return () => window.removeEventListener('open-app-tab', onOpenAppTab);
   });
 
+  const openBarcode = (data) => {
+    if (openTabs.length >= MAX_TABS) {
+      notifyTabLimit();
+      return false;
+    }
+    const id = 'item-print-' + crypto.randomUUID();
+    const title = 'طباعة باركود — ' + (data.name.trim() || 'مادة جديدة');
+    setOpenTabs(tabs => [...tabs, { id, title, icon:Barcode, barcode:data, source:activeTab }]);
+    setActiveTab(id);
+    return true;
+  };
+
   const handleCloseTab = (e, tabId) => {
-    e.stopPropagation();
+    e?.stopPropagation();
+    if (tabId === 'item-add') setSelectedEditId(null);
     const updatedTabs = openTabs.filter((t) => t.id !== tabId);
     const safeTabs =
       updatedTabs.length > 0
@@ -427,7 +417,8 @@ export default function Home() {
     setOpenTabs(safeTabs);
 
     if (activeTab === tabId) {
-      setActiveTab(safeTabs[safeTabs.length - 1]?.id || 'home');
+      const source = openTabs.find(t => t.id === tabId)?.source;
+      setActiveTab(safeTabs.find(t => t.id === source)?.id || safeTabs[safeTabs.length - 1]?.id || 'home');
     }
   };
 
@@ -461,8 +452,7 @@ export default function Home() {
   };
 
   const openItemForm = (editId = null) => {
-    setSelectedEditId(editId);
-    handleOpenTab(allModules.find((m) => m.id === 'item-add'));
+    if (handleOpenTab('item-add')) setSelectedEditId(editId);
   };
 
   const closeItemForm = () => {
@@ -508,6 +498,7 @@ export default function Home() {
               return (
                 <div
                   key={tab.id}
+                  ref={node => { if (node && isActive) node.scrollIntoView({block:'nearest', inline:'nearest'}); }}
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex items-center gap-2 px-3.5 py-1.5 rounded-md border cursor-pointer transition-all duration-150 ${
                     isActive
@@ -520,7 +511,7 @@ export default function Home() {
                       className={`h-3.5 w-3.5 ${isActive ? 'text-page-on-accent' : 'text-page-accent-text'}`}
                     />
                   )}
-                  <span>{tab.title}</span>
+                  <span className="max-w-52 truncate" title={tab.title}>{tab.title}</span>
 
                   {!tab.fixed && (
                     <button
@@ -680,13 +671,15 @@ export default function Home() {
           {openTabs.some((t) => t.id === 'item-add') && (
             <div className={`p-4 ${activeTab === 'item-add' ? 'animate-fadeIn' : 'hidden'}`}>
               <PageRefresh.Provider value={activeTab === 'item-add' ? refreshHandlers : null}>
-                <ItemsAddPage
-                  key={selectedEditId ?? 'new'}
-                  editItemId={selectedEditId}
-                  onOpenLookup={openItemLookup}
-                  onBack={closeItemForm}
-                  onSaved={closeItemForm}
-                />
+                <BarcodeTab.Provider value={activeTab === 'item-add' ? openBarcode : null}>
+                  <ItemsAddPage
+                    key={selectedEditId ?? 'new'}
+                    editItemId={selectedEditId}
+                    onOpenLookup={openItemLookup}
+                    onBack={closeItemForm}
+                    onSaved={closeItemForm}
+                  />
+                </BarcodeTab.Provider>
               </PageRefresh.Provider>
             </div>
           )}
@@ -696,37 +689,53 @@ export default function Home() {
             .map((tab) => (
               <div key={tab.id} className={activeTab === tab.id ? 'animate-fadeIn' : 'hidden'}>
                 <PageRefresh.Provider value={activeTab === tab.id ? refreshHandlers : null}>
-                  <SalesListsPage
-                    tabId={tab.id}
-                    initialRestoredSale={tab.restoredSale || null}
-                    onOpenNewSalesTab={() => handleOpenTab('sales', { forceNew: true })}
-                    onOpenRestoredSaleInNewTab={(sale) =>
-                      handleOpenTab('sales', {
-                        forceNew: true,
-                        customTitle: 'تعديل قائمة بيع',
-                        restoredSale: sale,
-                      })
-                    }
-                  />
+                  <BarcodeTab.Provider value={activeTab === tab.id ? openBarcode : null}>
+                    <SalesListsPage
+                      tabId={tab.id}
+                      active={activeTab === tab.id}
+                      initialRestoredSale={tab.restoredSale || null}
+                      onOpenNewSalesTab={() => handleOpenTab('sales', { forceNew: true })}
+                      onOpenRestoredSaleInNewTab={(sale) =>
+                        handleOpenTab('sales', {
+                          forceNew: true,
+                          customTitle: 'تعديل قائمة بيع',
+                          restoredSale: sale,
+                        })
+                      }
+                    />
+                  </BarcodeTab.Provider>
                 </PageRefresh.Provider>
               </div>
             ))}
 
-          {activeTab === 'pos' && (
-            <CasherPos
-              onClose={() => {
-                const updatedTabs = openTabs.filter((t) => t.id !== 'pos');
-                setOpenTabs(
-                  updatedTabs.length > 0
-                    ? updatedTabs
-                    : [{ id: 'home', moduleId: 'home', title: 'الرئيسية', icon: HomeIcon, fixed: true }]
-                );
-                setActiveTab('home');
-              }}
-              onCompleteSale={async (invoiceData) => {
-                return await createSale(invoiceData);
-              }}
-            />
+          {openTabs.filter(t => t.barcode).map(tab => (
+            <div key={tab.id} className={activeTab === tab.id ? 'h-full' : 'hidden'}>
+              <ItemBarcodePrintPage data={tab.barcode} onClose={() => handleCloseTab(null,tab.id)} />
+            </div>
+          ))}
+
+          {openTabs.some(t => t.id === 'pos') && (
+            <div className={activeTab === 'pos' ? 'h-full' : 'hidden'}>
+              <PageRefresh.Provider value={activeTab === 'pos' ? refreshHandlers : null}>
+                <BarcodeTab.Provider value={activeTab === 'pos' ? openBarcode : null}>
+                  <CasherPos
+                    active={activeTab === 'pos'}
+                    onClose={() => {
+                      const updatedTabs = openTabs.filter((t) => t.id !== 'pos');
+                      setOpenTabs(
+                        updatedTabs.length > 0
+                          ? updatedTabs
+                          : [{ id: 'home', moduleId: 'home', title: 'الرئيسية', icon: HomeIcon, fixed: true }]
+                      );
+                      setActiveTab('home');
+                    }}
+                    onCompleteSale={async (invoiceData) => {
+                      return await createSale(invoiceData);
+                    }}
+                  />
+                </BarcodeTab.Provider>
+              </PageRefresh.Provider>
+            </div>
           )}
 
           {activeTab === 'account-statement' && (
@@ -775,9 +784,13 @@ export default function Home() {
             </div>
           )}
 
-          {activeTab === 'warehouse-count' && (
-            <div className="animate-fadeIn">
-              <WarehouseCountPage />
+          {openTabs.some(t => t.id === 'warehouse-count') && (
+            <div className={activeTab === 'warehouse-count' ? 'animate-fadeIn' : 'hidden'}>
+              <PageRefresh.Provider value={activeTab === 'warehouse-count' ? refreshHandlers : null}>
+                <BarcodeTab.Provider value={activeTab === 'warehouse-count' ? openBarcode : null}>
+                  <WarehouseCountPage />
+                </BarcodeTab.Provider>
+              </PageRefresh.Provider>
             </div>
           )}
 

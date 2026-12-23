@@ -13,7 +13,7 @@ const folders = [
   [Clock3, 'temp', 'ملفات مؤقتة'],
 ];
 
-function TitleBar() {
+export function TitleBar() {
   const controls = window.axonWindow;
   return (
     <header className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-5 md:px-10"

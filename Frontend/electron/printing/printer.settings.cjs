@@ -58,7 +58,10 @@ function createPrinterSettingsStore(paths) {
 
   function saveA4(input) {
     const a4 = normalizeA4(input);
-    const next = { ...read(), a4 };
+    return write({ ...read(), a4 });
+  }
+
+  function write(next) {
     const file = paths.getPrinterSettingsPath();
     const dir = path.dirname(file);
     const temp = path.join(dir, `.printers-${randomUUID()}.tmp`);
@@ -72,7 +75,7 @@ function createPrinterSettingsStore(paths) {
     }
     return next;
   }
-  return { read, saveA4 };
+  return { read, saveA4, saveLabel: label => write({ ...read(), label }), saveDocument: document => write({ ...read(), document }) };
 }
 
 module.exports = { createPrinterSettingsStore, normalizeA4, inspectPrinterSettings, migratePrinterSettings };

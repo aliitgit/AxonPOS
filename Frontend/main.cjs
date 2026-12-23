@@ -1,10 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, autoUpdater: electronUpdater } = require('electron');
+const { app, BrowserWindow, ipcMain, autoUpdater: electronUpdater } = require('electron');
 const { autoUpdater } = require('electron-updater');
-const { spawn } = require('node:child_process');
-const { createWriteStream } = require('node:fs');
-const { createInterface } = require('node:readline');
+const { createBackend } = require('./electron/core/backend.cjs');
+const { authorize } = require('./electron/core/authorize.cjs');
 const path = require('path');
 const { createUpdater } = require('./updater.cjs');
+const { registerLicenseIpc } = require('./electron/licensing/license.ipc.cjs');
 const { registerPrinterIpc } = require('./electron/printing/printer.ipc.cjs');
 const { registerSetupIpc } = require('./electron/core/setup.ipc.cjs');
 const { createPathManager } = require('./electron/core/paths.cjs');
@@ -12,66 +12,56 @@ const { pathToFileURL } = require('node:url');
 
 const paths = createPathManager(app);
 const isDev = !app.isPackaged;
-const trustedURL = isDev ? 'http://localhost:3000' : pathToFileURL(path.join(__dirname, 'dist', 'index.html')).href;
+const trustedURL = isDev
+  ? 'http://localhost:3000'
+  : pathToFileURL(path.join(__dirname, 'dist', 'index.html')).href;
 let backend;
-let backendReady;
-let backendUrl;
 let quitting = false;
 let updates;
-
-function startBackend() {
-  const logPath = path.join(paths.getLogsPath(), 'backend.log');
-  try {
-    const resourceDir = path.join(process.resourcesPath, 'backend-bin');
-    const child = spawn(path.join(resourceDir, 'axon-backend.exe'), [
-      '--electron', '--env-file', paths.backendEnv,
-    ], {
-      cwd: resourceDir,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-
-    const log = createWriteStream(logPath, { flags: 'a' });
-    log.on('error', (error) => console.error('Backend log:', error));
-    child.stderr.pipe(log);
-    child.stdin.on('error', (error) => console.error('Backend stdin:', error));
-    child.on('error', (error) => log.write(`${error.message}\n`));
-
-    const instance = { child, exited: new Promise((resolve) => child.once('close', resolve)) };
-    backend = instance;
-    backendReady = new Promise((resolve) => {
-      const lines = createInterface({ input: child.stdout });
-      lines.on('line', (line) => {
-        const port = /^AXON_BACKEND_PORT=(\d+)$/.exec(line)?.[1];
-        if (port && !instance.stopping) {
-          backendUrl = `http://127.0.0.1:${port}`;
-          resolve();
-        }
-      });
-      instance.exited.then(() => {
-        backend = undefined;
-        backendUrl = undefined;
-        resolve();
-        if (!instance.stopping) {
-          dialog.showErrorBox('Axon POS', `توقفت خدمة Axon POS. راجع سجل الخدمة:\n${logPath}`);
-        }
-      });
-    });
-  } catch (error) {
-    dialog.showErrorBox('Axon POS', `تعذر تشغيل خدمة Axon POS.\n${error.message}`);
-  }
+function getBackendUrl() {
+  if (!isDev) return backend?.url() ?? null;
+  const port = Number(process.env.AXON_DEV_PORT || 8080);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? 'http://127.0.0.1:' + port : null;
 }
 
-function stopBackend() {
-  if (!backend) return Promise.resolve();
-  const instance = backend;
-  if (!instance.stopping) {
-    backendUrl = undefined;
-    instance.child.stdin.end();
-    const timeout = setTimeout(() => instance.child.kill(), 7000);
-    instance.stopping = instance.exited.finally(() => clearTimeout(timeout));
+function setupBackend(context) {
+  const { getMainWindow, trustedURL } = context;
+  const win = getMainWindow();
+  if (!isDev) {
+    backend = createBackend({
+      binary: path.join(process.resourcesPath, 'backend-bin', 'axon-backend.exe'),
+      envFile: paths.backendEnv,
+      logs: paths.getLogsPath(),
+      version: app.getVersion(),
+      publish(state) {
+        autoUpdater.autoInstallOnAppQuit = state.status === 'ready' && !quitting;
+        if (!win.isDestroyed() && !win.webContents.isDestroyed())
+          win.webContents.send('axon:schema:state', state);
+      },
+    });
   }
-  return instance.stopping;
+  for (const action of ['snapshot', 'retry']) {
+    ipcMain.handle('axon:schema:' + action, async (event) => {
+      authorize(event, getMainWindow, trustedURL);
+      if (isDev) {
+        // Development launches Go separately. It exposes health only after the same checks.
+        let state = { status: 'failed', code: 'service', version: app.getVersion() };
+        try {
+          const res = await fetch(getBackendUrl() + '/api/health', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+          const health = await res.json();
+          if (res.ok && health.db && health.schema_version > 0)
+            state = { status: 'ready', version: app.getVersion() };
+        } catch {
+          /* Keep the gate closed until the local service is available. */
+        }
+        if (action === 'retry' && !win.isDestroyed()) win.webContents.send('axon:schema:state', state);
+        return state;
+      }
+      if (action === 'retry' && !quitting && !updates?.blocksQuit()) return backend.retry();
+      return backend.snapshot();
+    });
+  }
+  backend?.start();
 }
 
 function setupAutoUpdater(mainWindow) {
@@ -84,21 +74,31 @@ function setupAutoUpdater(mainWindow) {
         mainWindow.webContents.send('updates:state', state);
       }
     },
-    stopBackend,
-    startBackend,
+    stopBackend: () => backend?.stop(),
+    startBackend: () => backend?.start(),
+    canInstall: () => !backend?.busy(),
+    canAutoInstall: () => Boolean(backend?.url()),
     isQuitting: () => quitting,
   });
 
   const handlers = {
     snapshot: updates.snapshot,
-    check: () => { void updates.check('manual'); },
-    install: () => { void updates.install(); },
+    check: () => {
+      void updates.check('manual');
+    },
+    install: () => {
+      void updates.install();
+    },
     log: updates.readLog,
   };
   for (const [action, handler] of Object.entries(handlers)) {
     ipcMain.handle(`updates:${action}`, (event) => {
-      if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
-          !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      if (
+        mainWindow.isDestroyed() ||
+        event.sender !== mainWindow.webContents ||
+        !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
         throw new Error('Update command is only available in the main window');
       }
       return handler();
@@ -120,6 +120,7 @@ function createWindow() {
     icon: path.join(__dirname, 'public', 'img', 'AxonPOS.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'electron', 'printing', 'preload.printing.cjs'),
+      plugins: true,
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -138,10 +139,19 @@ function createWindow() {
   ipcMain.on('window-close', () => mainWindow.close());
 
   const context = { getMainWindow: () => mainWindow, trustedURL, paths };
+  ipcMain.handle('backend-url', (event) => {
+    authorize(event, context.getMainWindow, trustedURL);
+    return getBackendUrl();
+  });
   registerSetupIpc({
     ...context,
     onReady() {
-      if (!isDev) startBackend();
+      setupBackend(context);
+      const stopLicense = registerLicenseIpc({
+        authorize: event => authorize(event, context.getMainWindow, trustedURL),
+        getBackendUrl,
+      });
+      mainWindow.once('closed', stopLicense);
       setupAutoUpdater(mainWindow);
       registerPrinterIpc(context);
     },
@@ -164,10 +174,7 @@ if (!app.requestSingleInstanceLock()) {
     window?.focus();
   });
 
-  ipcMain.handle('backend-url', async () => {
-    await backendReady;
-    return backendUrl ?? null;
-  });
+
 
   app.whenReady().then(createWindow);
 }
@@ -179,9 +186,9 @@ app.on('before-quit', (event) => {
   }
   quitting = true;
   updates?.stop();
-  if (!backend) return;
+  if (!backend?.busy() && !backend?.url()) return;
   event.preventDefault();
-  stopBackend().then(() => app.quit());
+  backend.stop().then(() => app.quit());
 });
 
 app.on('window-all-closed', () => {

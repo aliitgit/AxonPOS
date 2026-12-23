@@ -1,3 +1,4 @@
+import {BarcodeTab, barcodeSnapshot} from './printing/barcodeTab';
 import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
@@ -553,6 +554,7 @@ export default function ItemsAddPage({
     ...overrides,
   });
 
+  const openBarcode = React.useContext(BarcodeTab);
   const [activeTab, setActiveTab] = useState('basic');
   const [general, setGeneral] = useState({ ...INITIAL_GENERAL });
   const [packages, setPackages] = useState(() => [makePackage({ isDefault: true })]);
@@ -600,7 +602,7 @@ export default function ItemsAddPage({
         if (item) {
 setGeneral({
   name: item.name || '',
-  code: Array.isArray(item.codes) && item.codes[0]?.code_value ? item.codes[0].code_value : '',
+  code: item.code || item.codes?.find(c => c.code_type === 'PRIMARY')?.code_value || item.codes?.[0]?.code_value || '',
   createdAt: item.created_at || '', // 👈 جلب التاريخ من الاستعلام
   categoryId: item.category_id !== null && item.category_id !== undefined ? String(item.category_id) : '',
   supplierId: item.supplier_id !== null && item.supplier_id !== undefined ? String(item.supplier_id) : '',
@@ -1351,13 +1353,16 @@ const payload = {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (!barcodeVal.trim()) {
-                                    setToast({ type: 'error', message: 'يرجى إدخال باركود أولاً لطباعته' });
-                                    return;
+                                  const packages = rows.map(r => ({
+                                    id:r.p.id, uid:r.p.uid, unitName:unitName(r.p),
+                                    sell:r.sellNum, barcodes:r.p.barcodes || []
+                                  }));
+                                  if (!openBarcode?.(barcodeSnapshot(editItemId, general, packages, index, barcodeVal.trim() ? barcodeVal : ''))) {
+                                    setToast({type:'error', message:'أغلق تبويباً لفتح طباعة الباركود.'});
                                   }
-                                  setToast({ type: 'success', message: `جاري طباعة الباركود: ${barcodeVal}` });
                                 }}
-                                disabled={saving || !barcodeVal.trim()}
+                                disabled={saving}
+                                title={barcodeVal.trim() ? 'معاينة وطباعة الباركود' : 'فتح محرر ليبل بدون باركود'}
                                 className="h-11 shrink-0 rounded-lg border border-page-success/40 bg-page-success-soft px-3.5 text-xs font-bold text-page-success transition hover:bg-page-success/15 disabled:opacity-40"
                               >
                                 طباعة
