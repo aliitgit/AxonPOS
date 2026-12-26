@@ -45,7 +45,16 @@ function parse(line) {
   };
 }
 
-function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, version, publish, spawnChild = spawn }) {
+function createBackend({
+  binary,
+  envFile,
+  desktopToken,
+  expectedDigest,
+  logs,
+  version,
+  publish,
+  spawnChild = spawn,
+}) {
   const initial = {
     status: 'checking',
     connected: false,
@@ -55,7 +64,32 @@ function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, ve
     current: '',
     code: '',
   };
-  let database, noAdmin;
+  let database,
+    seq = 0;
+  function project(action, input = {}) {
+    return new Promise((resolve, reject) => {
+      const current = instance;
+      if (!url || !current || current.pending || current.stopping)
+        return reject(new Error('خدمة التهيئة غير متاحة.'));
+      const id = ++seq;
+      const payload = JSON.stringify({ ...input, id, action });
+      if (Buffer.byteLength(payload) > 2500000) return reject(new Error('حجم بيانات الإعداد كبير جداً.'));
+      const finish = (data, error) => {
+        clearTimeout(timer);
+        current.pending = null;
+        if (error) reject(new Error(error));
+        else resolve(data);
+      };
+      const timer = setTimeout(
+        () => finish(null, 'انتهت مهلة التهيئة. أعد فحص الحالة.'),
+        action === 'inspect' ? 30000 : 920000,
+      );
+      current.pending = { id, finish };
+      current.child.stdin.write(payload + '\n', (err) => {
+        if (err && current.pending?.id === id) finish(null, 'تعذّر إرسال طلب الإعداد.');
+      });
+    });
+  }
   let instance,
     url = null,
     state = { ...initial, version };
@@ -69,14 +103,15 @@ function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, ve
     if (instance) return;
     url = null;
     database = undefined;
-    noAdmin = false;
     send(initial);
     let child;
     try {
-      if (expectedDigest && fileDigest(binary) !== expectedDigest) throw new Error('Backend integrity check failed');
+      if (expectedDigest && fileDigest(binary) !== expectedDigest)
+        throw new Error('Backend integrity check failed');
       const env = { ...process.env, AXON_DESKTOP_TOKEN: desktopToken, PORT: '0' };
       for (const name of Object.keys(env)) {
-        if (/^(GH_TOKEN|GITHUB_TOKEN|GITHUB_RELEASE_TOKEN|(?:WIN_)?CSC_.*|JWT_SECRET)$/i.test(name)) delete env[name];
+        if (/^(GH_TOKEN|GITHUB_TOKEN|GITHUB_RELEASE_TOKEN|(?:WIN_)?CSC_.*|JWT_SECRET)$/i.test(name))
+          delete env[name];
       }
       child = spawnChild(binary, ['--electron', '--env-file', envFile], {
         cwd: path.dirname(binary),
@@ -99,18 +134,27 @@ function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, ve
       failure;
     const lines = createInterface({ input: child.stdout });
     lines.on('line', (line) => {
-      if (instance !== current || current.stopping || failure || url) return;
-      if (line === 'AXON_NO_ADMIN') {
-        noAdmin = true;
+      if (instance !== current || current.stopping || failure) return;
+      if (url) {
+        if (line.startsWith('AXON_SETUP=') && current.pending) {
+          try {
+            const response = JSON.parse(line.slice('AXON_SETUP='.length));
+            if (response.id === current.pending.id) current.pending.finish(response.setup, response.error);
+          } catch {
+            current.pending.finish(null, 'تعذّر تأكيد نتيجة الإعداد.');
+          }
+        }
         return;
       }
       if (line.startsWith('AXON_DATABASE=')) {
         try {
           const data = JSON.parse(line.slice(14));
           const fields = ['server', 'database', 'auth', 'port', 'tls'];
-          if (fields.every(key => typeof data[key] === 'string' && data[key].length <= 256))
-            database = Object.fromEntries(fields.map(key => [key, data[key]]));
-        } catch { /* Never echo unknown backend output. */ }
+          if (fields.every((key) => typeof data[key] === 'string' && data[key].length <= 256))
+            database = Object.fromEntries(fields.map((key) => [key, data[key]]));
+        } catch {
+          /* Never echo unknown backend output. */
+        }
         return;
       }
       const next = parse(line);
@@ -127,6 +171,7 @@ function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, ve
       }
     });
     current.exited.then(() => {
+      current.pending?.finish(null, 'توقفت خدمة التهيئة. أعد الفحص.');
       if (instance === current) {
         url = null;
         if (!current.stopping)
@@ -152,7 +197,8 @@ function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, ve
   return {
     start,
     stop,
-    snapshot: () => database ? { ...state, database, noAdmin } : state,
+    project,
+    snapshot: () => (database ? { ...state, database } : state),
     url: () => url,
     busy: () => !!instance && !url,
     retry: () => {

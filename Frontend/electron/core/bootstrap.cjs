@@ -16,11 +16,11 @@ function readBootstrap(file) {
   let data;
   try {
     data = JSON.parse(raw);
-    if (data?.schemaVersion === 1 && data.setupCompleted === true &&
+    if (data?.schemaVersion === 1 && typeof data.setupCompleted === 'boolean' &&
         typeof data.installationId === 'string' && uuid.test(data.installationId) &&
         isDate(data.createdAt) && isDate(data.updatedAt) &&
         normalizeRoot(data.dataPath) === data.dataPath) {
-      return { state: 'configured', data, raw };
+      return { state: data.setupCompleted ? 'configured' : 'partial', data, raw };
     }
   } catch { /* Recovery requires explicit confirmation. */ }
   return { state: 'corrupt', raw, data };
@@ -59,6 +59,7 @@ function createBootstrap(paths) {
     if (ready) return { state: 'ready' };
     last = readBootstrap(file);
     if (last.state === 'first') return { state: 'first', path: paths.suggestedPath };
+    if (last.state === 'partial') return { state: 'partial', path: last.data.dataPath };
     if (last.state === 'corrupt') return { state: 'corrupt', path: '' };
     try {
       const root = await paths.initializePaths(last.data.dataPath, true);

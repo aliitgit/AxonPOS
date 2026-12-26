@@ -15,7 +15,7 @@ function messageFor(error) {
   return error.message;
 }
 
-function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkDatabase }) {
+function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkDatabase, provision }) {
   const setup = createBootstrap(paths);
   // Preserve only a folder chosen in the native picker. Never deserialize a
   // path supplied by the renderer as an approved location after a restart.
@@ -41,8 +41,11 @@ function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkData
   let allowed;
   let first = false;
   let verified = false;
+  let repair = false,
+    recovering = false,
+    needsData = false;
   function firstRun() {
-    if (!first || started) throw new Error('هذه العملية متاحة عند الإعداد الأول فقط.');
+    if (!first && !repair) throw new Error('هذه العملية متاحة عند الإعداد الأول فقط.');
   }
   let started = false;
   let pending = Promise.resolve();
@@ -55,17 +58,33 @@ function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkData
   const handlers = {
     'get-status': async () => {
       const result = await setup.getStatus();
-      first = result.state === 'first';
+      recovering = ['corrupt', 'recovery', 'partial'].includes(result.state);
+      first = result.state === 'first' || recovering;
       allowed = first ? result.path : undefined;
       if (first) {
-        result.path = allowed = (await resumeFolder()) || allowed;
+        if (!recovering) result.path = allowed = (await resumeFolder()) || allowed;
         result.version = require('../../package.json').version;
         result.shortcut = shortcut(app, shell);
         result.cleanup = Boolean(installerSource(app, process.resourcesPath));
       }
       return result;
     },
+    'verify-station': async () => {
+      if (!started) throw new Error('افحص ملفات المحطة أولاً.');
+      const db = await checkDatabase(false);
+      if (db.status !== 'ready' || !db.setup) throw new Error('تعذّر فحص جاهزية المشروع.');
+      repair = !db.setup.ready;
+      if (!repair) return { state: 'ready' };
+      allowed = paths.getDataPath();
+      return {
+        state: 'incomplete',
+        path: allowed,
+        version: require('../../package.json').version,
+        shortcut: shortcut(app, shell),
+      };
+    },
     'select-folder': async (win) => {
+      if (repair) throw new Error('المسار الحالي معتمد.');
       const result = await dialog.showOpenDialog(win, {
         title: 'اختر مجلد بيانات Axon POS',
         properties: ['openDirectory', 'createDirectory'],
@@ -82,8 +101,25 @@ function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkData
     'check-database': async (_, retry) => {
       firstRun();
       const state = await checkDatabase(retry === true);
-      verified = state.status === 'ready' && state.connected && state.done > 0;
+      needsData = !!state.setup?.allowed && !state.setup.ready;
+      verified = !!state.setup && state.status === 'ready' && state.connected && state.done > 0;
       return state;
+    },
+    provision: async (_, input) => {
+      firstRun();
+      if (!verified || !needsData) throw new Error('تتطلب التهيئة فحص قاعدة البيانات أولاً.');
+      const result = await provision(input);
+      needsData = false;
+      return result;
+    },
+    'backup-folder': async (win) => {
+      firstRun();
+      if (!verified || !needsData) throw new Error('افحص جاهزية المشروع.');
+      const selected = await dialog.showOpenDialog(win, {
+        title: 'مجلد النسخ على هذا الجهاز',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      return selected.canceled ? null : selected.filePaths[0];
     },
     'create-shortcut': () => {
       firstRun();
@@ -92,9 +128,16 @@ function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkData
     },
     initialize: async (win, options) => {
       firstRun();
-      if (!verified || (await checkDatabase(false)).status !== 'ready')
-        throw new Error('تحقق من اتصال قاعدة البيانات.');
-      const result = await setup.complete(selected(options?.path), false);
+      const approved = selected(options?.path);
+      if (!verified) throw new Error('تحقق من اتصال قاعدة البيانات.');
+      const final = await checkDatabase(false);
+      if (final.status !== 'ready' || !final.setup?.ready) throw new Error('تحقق من جاهزية المشروع.');
+      if (repair) {
+        await paths.initializePaths(approved, true);
+        repair = false;
+        return { state: 'ready' };
+      }
+      const result = await setup.complete(approved, recovering);
       await rememberFolder(paths.suggestedPath);
       if (options.cleanup === true) {
         try {
@@ -105,7 +148,6 @@ function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkData
       }
       return result;
     },
-    'recover-path': (_, value) => setup.complete(selected(value), true),
   };
 
   for (const [name, handler] of Object.entries(handlers)) {
@@ -113,10 +155,12 @@ function registerSetupIpc({ getMainWindow, trustedURL, paths, onReady, checkData
       const run = async () => {
         try {
           const win = authorize(event, getMainWindow, trustedURL);
-          if (started && name !== 'get-status') throw new Error('اكتملت التهيئة مسبقاً.');
+          if (started && !repair && !['get-status', 'verify-station'].includes(name))
+            throw new Error('اكتملت التهيئة مسبقاً.');
           const data = await handler(win, value);
           if (data?.state === 'ready' && !started) {
             onReady();
+            first = false;
             started = true;
           }
           return { data };

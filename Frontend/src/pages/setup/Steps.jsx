@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import {
-  Building2,
+  UserRoundPlus,
+  Warehouse,
   ImagePlus,
-  ShieldCheck,
   FolderOpen,
   HardDrive,
   Folder,
@@ -10,7 +9,6 @@ import {
   Server,
   Database,
   Store,
-  Monitor,
   Clock,
   Copy,
   Palette,
@@ -19,19 +17,7 @@ import { titles } from '../../updates/databaseMessages';
 import { FONT_FAMILIES } from '../constants/theme';
 import { modes } from './appearance';
 
-export function Project({
-  settings,
-  identity,
-  setIdentity,
-  editing,
-  toggle,
-  signIn,
-  busy,
-  state,
-  fail,
-  disconnect,
-}) {
-  const [access, setAccess] = useState(false);
+export function Project({ identity, setIdentity, fail }) {
   async function upload(file) {
     if (!file) return;
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 1200000)
@@ -46,73 +32,11 @@ export function Project({
       fail('تعذّر قراءة صورة الشعار.');
     }
   }
-  if (!settings)
-    return (
-      <div className="au-pair">
-        <div className="au-card au-access">
-          <i className="au-icon">
-            <Monitor />
-          </i>
-          <h2>إضافة محطة عمل</h2>
-          <p>
-            تستخدم هذه المحطة الاسم والشعار والنسخ الاحتياطي من قاعدة المشروع بعد الدخول. اضغط «التالي»
-            للإبقاء عليها كما هي.
-          </p>
-          <div className="au-ok">
-            <ShieldCheck size={18} />
-            إعدادات المشروع محفوظة
-          </div>
-        </div>
-        <div className="au-card au-access">
-          <i className="au-icon">
-            <Building2 />
-          </i>
-          <h2>إدارة بيانات المشروع</h2>
-          {access ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const data = new FormData(e.currentTarget);
-                e.currentTarget.reset();
-                signIn(data.get('user'), data.get('pass'));
-              }}
-            >
-              <label>
-                اسم المستخدم
-                <input name="user" autoComplete="off" required maxLength={50} />
-              </label>
-              <label>
-                كلمة المرور
-                <input type="password" autoComplete="off" name="pass" required />
-              </label>
-              <button disabled={busy} className="au-action">
-                {busy ? titles[state?.status] || 'جارٍ الاتصال…' : 'عرض إعدادات المشروع'}
-              </button>
-            </form>
-          ) : (
-            <>
-              <p>
-                لتخصيص الهوية أو تعديل النسخ المشترك، تحقّق من الاتصال وسجّل الدخول بحساب لديه صلاحية إدارة
-                الإعدادات.
-              </p>
-              <button className="au-action" onClick={() => setAccess(true)}>
-                تسجيل دخول الإدارة
-              </button>
-            </>
-          )}
-          <small>تنتهي جلسة الإعداد قبل الدخول إلى النظام.</small>
-        </div>
-      </div>
-    );
   const edit = (key, value) => setIdentity({ [key]: value });
   return (
     <div className="au-pair">
       <div className="au-card">
-        <label className="au-toggle">
-          <input type="checkbox" checked={editing} onChange={(e) => toggle(e.target.checked)} />
-          تعديل هوية المشروع لجميع الأجهزة
-        </label>
-        <fieldset disabled={!editing}>
+        <fieldset>
           <label>
             اسم المشروع
             <input
@@ -147,7 +71,7 @@ export function Project({
               onChange={(e) => upload(e.target.files[0])}
             />
           </label>
-          {editing && identity.logo_data && (
+          {identity.logo_data && (
             <button className="au-link" onClick={() => edit('logo_data', '')}>
               إزالة الشعار
             </button>
@@ -159,21 +83,18 @@ export function Project({
         <h2>{identity.project_name || 'اسم المشروع'}</h2>
         <p>{identity.phone_primary}</p>
         <p>{identity.location_address}</p>
-        <button className="au-link" disabled={busy} onClick={disconnect}>
-          إنهاء جلسة الإدارة وتجاهل تغييرات المشروع
-        </button>
       </div>
     </div>
   );
 }
 
-export function Storage({ path, validation, browse, busy, recovery }) {
+export function Storage({ path, validation, browse, busy, recovery, locked }) {
   return (
     <div className="au-card">
       <label htmlFor="dataPath">مجلد البيانات المحلية</label>
       <div className="au-line">
         <input id="dataPath" dir="ltr" value={path} readOnly title={path} />
-        <button className="au-action" disabled={busy} onClick={browse}>
+        <button className="au-action" disabled={busy || locked} onClick={browse}>
           <FolderOpen size={18} />
           استعراض
         </button>
@@ -210,27 +131,12 @@ export function Storage({ path, validation, browse, busy, recovery }) {
   );
 }
 
-export function Backup({ settings, editing, toggle, plan, change, pick, busy, go }) {
-  if (!settings)
-    return (
-      <div className="au-card au-access">
-        <i className="au-icon">
-          <ShieldCheck />
-        </i>
-        <h2>الاحتفاظ بسياسة النسخ الحالية</h2>
-        <p>
-          لن تتغير إعدادات النسخ عند إضافة هذا الجهاز. لعرض السياسة وتعديلها سجّل الدخول من خطوة هوية المشروع.
-        </p>
-        <button className="au-action" onClick={() => go(1)}>
-          العودة إلى هوية المشروع
-        </button>
-      </div>
-    );
+export function Backup({ editing, toggle, plan, change, pick, busy }) {
   return (
     <div className="au-card">
       <label className="au-toggle">
         <input type="checkbox" checked={editing} onChange={(e) => toggle(e.target.checked)} />
-        تعديل سياسة النسخ لجميع الأجهزة
+        تحديد مجلد النسخ وجدولته الآن
       </label>
       <fieldset disabled={!editing || busy}>
         <label>مجلد النسخ على خادم البيانات</label>
@@ -293,8 +199,8 @@ export function Backup({ settings, editing, toggle, plan, change, pick, busy, go
       </p>
       {editing && (
         <p>
-          إذا كان الخادم بعيداً اكتب مساره مباشرة. عند تفعيل النسخ أو تغيير المسار ستُنشأ نسخة فعلية وتُفحص قبل
-          الحفظ.
+          إذا كان الخادم بعيداً اكتب مساره مباشرة. سنفحص المسار بنسخة تحقق قبل الحفظ. تبدأ نسخ المشروع بالموعد
+          المحدد.
         </p>
       )}
     </div>
@@ -303,7 +209,7 @@ export function Backup({ settings, editing, toggle, plan, change, pick, busy, go
 
 function policy(plan, editing) {
   if (!plan.auto_backup) return 'النسخ التلقائي متوقف';
-  if (!editing && !plan.scheduled) return 'السياسة السابقة محفوظة، بلا موعد تشغيل محدد';
+  if (!editing && !plan.scheduled) return 'النسخ التلقائي غير مُفعّل. يمكنك إعداده لاحقاً من الإعدادات';
   return (
     'بدءاً من ' +
     plan.start_time +
@@ -323,7 +229,7 @@ export function DatabaseStep({ state, test, busy }) {
       <div className={ready ? 'au-ok' : 'au-state'}>
         <Server size={22} />
         {ready
-          ? 'تم الاتصال بنجاح. قاعدة البيانات جاهزة.'
+          ? 'تم الاتصال بنجاح واكتملت الترحيلات.'
           : titles[state?.status] || 'اختبر الاتصال بخادم SQL Server'}
       </div>
       <Summary
@@ -357,11 +263,14 @@ export function DatabaseStep({ state, test, busy }) {
         </p>
         <p>استخدم قاعدة Axon معتمدة. لا ينشئ المعالج قاعدة فارغة ولا يغيّر تخويل الترحيلات.</p>
       </details>
-      {state?.code === 'no-admin' && (
-        <p>
-          من مجلد خدمة Go وبعد تحديد DB_NAME صراحةً في ملف الاتصال، شغّل{' '}
-          <bdi dir="ltr">axon-backend.exe --env-file "%APPDATA%\Axon POS\backend\.env" --init-admin NAME</bdi>{' '}
-          بصلاحية مالك قاعدة البيانات وأدخل كلمة المرور في الطرفية فقط.
+      {state?.setup && (
+        <p className={state.setup.problem ? 'au-error' : 'au-ok'}>
+          {state.setup.problem ||
+            (state.setup.ready
+              ? 'مشروع مهيّأ. سنحافظ على بيانات المشروع وإعداداته.'
+              : state.setup.needsAdmin
+                ? 'لا يوجد مدير سابق. ستنشئ حساب المدير الأول في الخطوة التالية.'
+                : 'سنكمل البيانات الأساسية الناقصة فقط.')}
         </p>
       )}
       <button className="au-action" onClick={test} disabled={busy}>
@@ -389,7 +298,8 @@ export function Review({
   settings,
   identity,
   plan,
-  editing,
+  admin,
+  warehouse,
   backup,
   style,
   path,
@@ -401,6 +311,9 @@ export function Review({
     <div className="au-card">
       <Summary
         rows={[
+          ...(admin ? [[UserRoundPlus, 'مدير النظام', admin.fullName + ' · ' + admin.username]] : []),
+          ...(warehouse ? [[Warehouse, 'المخزن الرئيسي', warehouse]] : []),
+          ...(state?.setup?.needsCash ? [[Store, 'الزبون النقدي', 'بدون حساب دين']] : []),
           [Store, 'المشروع', settings ? identity.project_name : 'حسب المشروع عند الدخول'],
           [
             Palette,
@@ -411,8 +324,8 @@ export function Review({
             </span>,
           ],
           [HardDrive, 'مركز الملفات', path],
-          [Copy, 'مسار النسخ', settings ? plan.path || 'غير محدد' : 'دون تغيير'],
-          [Clock, 'جدول النسخ', settings ? policy(plan, backup) : 'دون تغيير'],
+          [Copy, 'مسار النسخ', settings ? (backup ? plan.path : 'غير محدد') : 'دون تغيير'],
+          [Clock, 'جدول النسخ', settings ? (backup ? policy(plan, true) : 'غير مفعّل') : 'دون تغيير'],
           [
             Database,
             'SQL Server',
@@ -450,17 +363,60 @@ export function Review({
       ) : (
         <small>لم يُحدّد ملف التنصيب الأصلي بشكل موثوق، سيبقى دون تغيير.</small>
       )}
-      {(editing || backup) && (
+      {backup && (
         <label className="au-toggle au-warning">
           <input
             type="checkbox"
             checked={options.confirm}
             onChange={(e) => change({ confirm: e.target.checked })}
           />
-          أوافق على تحديث {[editing && 'هوية المشروع', backup && 'سياسة النسخ'].filter(Boolean).join(' و')}{' '}
-          لجميع الأجهزة{backup ? ' وإنشاء نسخة للتحقق عند الحاجة' : ''}.
+          أوافق على اعتماد سياسة النسخ للمشروع وإنشاء نسخة تحقق قبل الحفظ.
         </label>
       )}
+    </div>
+  );
+}
+
+export function AdminStep({ value, change }) {
+  return (
+    <div className="au-card">
+      <div className="au-pair">
+        {[
+          ['fullName', 'الاسم الكامل'],
+          ['username', 'اسم المستخدم'],
+          ['password', 'كلمة المرور'],
+          ['confirm', 'تأكيد كلمة المرور'],
+        ].map(([field, label], i) => (
+          <label key={field}>
+            {label}
+            <input
+              name={field}
+              dir={i === 0 ? 'auto' : 'ltr'}
+              value={value[field]}
+              maxLength={i === 0 ? 100 : i === 1 ? 50 : 72}
+              type={i > 1 ? 'password' : 'text'}
+              autoComplete={i > 1 ? 'new-password' : 'off'}
+              onChange={(e) => change({ ...value, [field]: e.target.value })}
+            />
+          </label>
+        ))}
+      </div>
+      <p>استخدم كلمة مرور من 12 حرفاً على الأقل وبحد أقصى 72 بايت. لن تُحفظ كلمة المرور في مسودة الإعداد.</p>
+    </div>
+  );
+}
+
+export function WarehouseStep({ value, change }) {
+  return (
+    <div className="au-card au-access">
+      <i className="au-icon">
+        <Warehouse />
+      </i>
+      <label>
+        اسم المخزن الرئيسي
+        <input name="warehouse" value={value} maxLength={150} onChange={(e) => change(e.target.value)} />
+      </label>
+      <p>سيُنشأ المخزن فارغاً. يمكنك إضافة المواد والأرصدة الفعلية بعد تسجيل الدخول.</p>
     </div>
   );
 }

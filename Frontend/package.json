@@ -1,12 +1,12 @@
 {
   "name": "AxonPOS",
   "private": true,
-  "version": "1.0.14",
+  "version": "1.0.17",
   "type": "module",
   "main": "main.cjs",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build --emptyOutDir",
     "lint": "oxlint src electron tests main.cjs updater.cjs",
     "preview": "vite preview",
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",

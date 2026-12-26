@@ -189,24 +189,30 @@ function createWindow() {
     ...context,
     async checkDatabase(retry) {
       startService();
-      if (retry && !quitting && backend?.url() && backend.snapshot().noAdmin) {
-        await backend.stop();
-        if (!quitting) backend.start();
-      } else if (retry && !quitting) backend?.retry();
+      if (retry && !quitting) backend?.retry();
       const state = backend?.snapshot();
       if (state && state.status !== 'ready') return state;
-      if (state?.noAdmin) return { ...state, status: 'failed', code: 'no-admin' };
       try {
-        const response = await fetch(getBackendUrl() + '/api/health', {
+        const response = await fetch(getBackendUrl() + (isDev ? '/api/health?setup=1' : '/api/health'), {
           headers: isDev ? {} : { 'X-Axon-Client': desktopToken },
           redirect: 'error', signal: AbortSignal.timeout(5500),
         });
         const result = await response.json();
-        if (response.ok && result.db && result.schema_version > 0)
-          return { ...state, status: 'ready', connected: true, done: result.schema_version, total: result.schema_version };
+        if (response.ok && result.db && result.schema_version > 0) {
+          const setup = backend
+            ? await backend.project('inspect')
+            : result.project_ready === true
+              ? { ready: true }
+              : { ready: false, problem: 'تهيئة قاعدة جديدة تتطلب نسخة سطح المكتب المثبّتة.' };
+          return {
+            ...state, status: 'ready', connected: true, setup,
+            done: result.schema_version, total: result.schema_version,
+          };
+        }
       } catch { /* The wizard must stay open until the API is healthy. */ }
       return { ...state, status: 'failed', code: 'connection', connected: false };
     },
+    provision: input => backend.project('provision', input),
     onReady() {
       startService();
       setupAutoUpdater(mainWindow);

@@ -10,21 +10,25 @@ import {
   Palette,
   Rocket,
   Store,
+  UserRoundPlus,
+  Warehouse,
   Zap,
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
 import { logo } from './TitleBar';
 
-const steps = [
-  ['هوية المشروع', Store, 'حدّد المشروع الذي تعمل عليه هذه المحطة.'],
-  ['تخصيص المظهر', Palette, 'اختر مظهراً مريحاً لهذا الجهاز وشاهد النتيجة مباشرة.'],
-  ['مركز ملفات النظام', FolderOpen, 'اختر مجلداً محلياً لملفات التطبيق على هذا الجهاز.'],
-  ['النسخ الاحتياطي', CloudUpload, 'تُنشأ النسخ على خادم SQL Server بتوقيت الخادم.'],
-  ['قاعدة البيانات', Database, 'تحقق من الاتصال وتوافق بنية قاعدة البيانات.'],
-  ['مراجعة الإعدادات', ListChecks, 'راجع اختياراتك قبل حفظها، واضغط على أي مرحلة لتعديلها.'],
-  ['تهيئة النظام', Rocket],
-];
+const stages = {
+  storage: ['مركز ملفات النظام', FolderOpen, 'اختر مكان ملفات هذه المحطة على الجهاز.'],
+  database: ['قاعدة البيانات', Database, 'تحقق من الاتصال وحالة الترحيلات وبيانات المشروع.'],
+  admin: ['مدير النظام الأول', UserRoundPlus, 'هذا الحساب لإدارة المشروع. احتفظ ببيانات الدخول في مكان آمن.'],
+  project: ['هوية المشروع', Store, 'أدخل بيانات المشروع التي ستظهر في النظام والمستندات.'],
+  appearance: ['تخصيص المظهر', Palette, 'اختر المظهر المريح لهذه المحطة.'],
+  warehouse: ['المخزن الرئيسي', Warehouse, 'حدّد المخزن الأول الذي ستُسجّل فيه المواد والمبيعات.'],
+  backup: ['النسخ الاحتياطي', CloudUpload, 'تُنشأ النسخ على خادم SQL Server بتوقيت الخادم.'],
+  review: ['مراجعة الإعدادات', ListChecks, 'راجع اختياراتك قبل الحفظ. يمكنك الرجوع إلى أي مرحلة سابقة.'],
+  finish: ['تهيئة النظام', Rocket],
+};
 
 export function Aurora() {
   return (
@@ -111,20 +115,24 @@ export function Welcome({ version, start, resume }) {
   );
 }
 
-export function Layout({ step, go, next, busy, disabled, error, children }) {
+export function Layout({ route, page, go, next, busy, disabled, error, children }) {
+  const steps = route.map((id) => stages[id]);
+  const step = route.indexOf(page) + 1;
   const [name, Icon, hint] = steps[step - 1];
   return (
     <div className="au-layout">
       <aside>
         <h2>مراحل الإعداد</h2>
-        <p>الخطوة {step} من 7</p>
+        <p>
+          الخطوة {step} من {steps.length}
+        </p>
         <nav>
           {steps.map(([title], i) => (
             <button
               key={title}
               disabled={busy || i + 1 >= step}
               aria-current={step === i + 1 ? 'step' : undefined}
-              onClick={() => go(i + 1)}
+              onClick={() => go(route[i])}
               className={i + 1 < step ? 'done' : ''}
             >
               <i>{i + 1 < step ? <Check size={16} /> : i + 1}</i>
@@ -152,7 +160,7 @@ export function Layout({ step, go, next, busy, disabled, error, children }) {
           </div>
         )}
         <footer>
-          <button className="au-back" disabled={busy} onClick={() => go(step - 1)}>
+          <button className="au-back" disabled={busy} onClick={() => go(route[step - 2] || 'welcome')}>
             <ArrowRight size={17} />
             السابق
           </button>
@@ -162,8 +170,8 @@ export function Layout({ step, go, next, busy, disabled, error, children }) {
             ))}
           </div>
           <button className="au-primary" disabled={disabled || busy} onClick={next}>
-            {busy ? 'جارٍ التحقق…' : step === 6 ? 'تهيئة النظام' : 'التالي'}
-            {step === 6 ? <Rocket size={19} /> : <ArrowLeft size={18} />}
+            {busy ? 'جارٍ التحقق…' : page === 'review' ? 'تهيئة النظام' : 'التالي'}
+            {page === 'review' ? <Rocket size={19} /> : <ArrowLeft size={18} />}
           </button>
         </footer>
       </div>

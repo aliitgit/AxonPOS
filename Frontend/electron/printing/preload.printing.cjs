@@ -52,5 +52,7 @@ contextBridge.exposeInMainWorld('axonSetup', {
   checkDatabase: retry => ipcRenderer.invoke('axon:setup:check-database', retry === true),
   createShortcut: () => ipcRenderer.invoke('axon:setup:create-shortcut'),
   initialize: (path, cleanup) => ipcRenderer.invoke('axon:setup:initialize', { path, cleanup: cleanup === true }),
-  recoverPath: (path) => ipcRenderer.invoke('axon:setup:recover-path', path),
+  verifyStation: () => ipcRenderer.invoke('axon:setup:verify-station'),
+  provision: data => ipcRenderer.invoke('axon:setup:provision',data),
+  backupFolder: () => ipcRenderer.invoke('axon:setup:backup-folder'),
 });

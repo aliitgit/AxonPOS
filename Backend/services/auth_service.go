@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 	"log"
@@ -168,20 +167,37 @@ func AuthenticateUser(ctx context.Context, db *sql.DB, req LoginRequest) (*Login
 	return &LoginResponse{Token: token, User: u}, nil
 }
 
-func BootstrapAdmin(ctx context.Context, db *sql.DB, name, pass string) error {
+// The interactive CLI and the managed first-run flow share the same guard.
+// Never revive an archived administrator or infer admin from a vacant ID.
+func InsertFirstAdmin(ctx context.Context, tx *sql.Tx, name, fullName, pass string) error {
+	name, fullName = strings.TrimSpace(name), strings.TrimSpace(fullName)
+	if name == "" || fullName == "" || utf8.RuneCountInString(name) > 50 || utf8.RuneCountInString(fullName) > 100 {
+		return errors.New("invalid administrator name")
+	}
 	hash, err := HashNewPassword(pass)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(name) == "" || len(name) > 50 {
-		return fmt.Errorf("invalid name")
-	}
-	_, err = db.ExecContext(ctx, `IF ISNULL(IS_MEMBER('db_owner'),0)<>1 THROW 51010,'owner required',1;
+	_, err = tx.ExecContext(ctx, `IF ISNULL(IS_MEMBER('db_owner'),0)<>1 THROW 51010,'owner required',1;
+ DECLARE @role int=(SELECT id FROM dbo.Roles WHERE name=N'admin');
+ IF ISNULL(@role,0)<>1 THROW 51012,'invalid admin role',1;
  INSERT INTO dbo.Users(username,full_name,password_hash,role_id,is_active,is_deleted,default_password,created_at)
- SELECT @p1,@p1,@p2,1,1,0,0,GETDATE() WHERE NOT EXISTS
- (SELECT 1 FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE role_id=1);
- IF @@ROWCOUNT<>1 THROW 51011,'admin already exists',1;`, name, hash)
+ SELECT @p1,@p2,@p3,@role,1,0,0,GETDATE() WHERE NOT EXISTS
+ (SELECT 1 FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE role_id=@role);
+ IF @@ROWCOUNT<>1 THROW 51011,'admin already exists',1;`, name, fullName, hash)
 	return err
+}
+
+func BootstrapAdmin(ctx context.Context, db *sql.DB, name, pass string) error {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = InsertFirstAdmin(ctx, tx, name, name, pass); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func fetchUserPermissions(ctx context.Context, db *sql.DB, userID int, roleID int) ([]string, error) {

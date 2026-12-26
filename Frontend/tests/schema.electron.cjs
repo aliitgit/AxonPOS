@@ -70,6 +70,7 @@ async function run() {
     win.webContents.send('axon:schema:state', s);
   }
   let retries = 0;
+  ipcMain.handle('axon:setup:verify-station', () => ({ data: { state: 'ready' } }));
   ipcMain.handle('axon:setup:get-status', () => ({ data: { state: 'ready' } }));
   ipcMain.handle('updates:snapshot', () => ({ status: 'idle', appVersion: '1.0.11' }));
   ipcMain.handle('axon:schema:snapshot', () => state);

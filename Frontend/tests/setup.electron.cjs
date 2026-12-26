@@ -86,7 +86,7 @@ async function run() {
       cb({ requestHeaders: info.requestHeaders });
     });
   }
-  let attempts = 0;
+  let attempts = process.argv.includes('restart') ? 2 : 0;
   registerSetupIpc({
     ...context,
     async checkDatabase() {
@@ -97,6 +97,7 @@ async function run() {
         return {
           status: 'ready',
           connected: true,
+          setup: { ready: true },
           done: health.schema_version,
           total: health.schema_version,
           database: { database: 'CasherDB_QA', server: '127.0.0.1', auth: 'Windows' },
@@ -108,6 +109,7 @@ async function run() {
       return {
         status: 'ready',
         connected: true,
+        setup: { ready: true },
         done: 5,
         total: 5,
         database: { database: 'QA', server: 'localhost', auth: 'Windows' },
@@ -194,16 +196,25 @@ async function run() {
   fs.mkdirSync(selected);
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
   await click('بدء الإعداد');
-  await waitFor('إضافة محطة عمل');
-  if (live) {
-    await click('تسجيل دخول الإدارة');
-    await until("!!document.querySelector('input[name=pass]')");
-    await evaluate(`document.querySelector('input[name=user]').value=${JSON.stringify(process.env.AXON_LIVE_USER)};
-      document.querySelector('input[name=pass]').value=${JSON.stringify(process.env.AXON_LIVE_PASS)};
-      document.querySelector('.au-access form').requestSubmit()`);
-    await waitFor('تعديل هوية المشروع');
-    assert.ok(await evaluate("document.querySelector('fieldset').disabled"));
+  await waitFor('المسار صالح');
+  await click('استعراض');
+  await until(
+    "document.querySelector('#dataPath').value.includes('بيانات') && document.body.innerText.includes('المسار صالح')",
+  );
+  await click('التالي');
+  await waitFor('اختبار الاتصال');
+  await click('اختبار الاتصال');
+  if (!live) {
+    await waitFor('تعذّر الاتصال');
+    assert.ok(!fs.existsSync(paths.bootstrapFile));
+    await click('اختبار الاتصال');
+    await waitFor('بانتظار جهاز الإدارة');
   }
+  await waitFor('تم الاتصال بنجاح');
+  await until("document.querySelector('footer .au-primary')?.disabled===false");
+  await waitFor('مشروع مهيّأ');
+  assert.equal(await evaluate("!!document.querySelector('input[name=fullName]')"), false);
+  await snap('database');
   await click('التالي');
   await waitFor('معاينة مباشرة');
   await click('داكن');
@@ -216,6 +227,10 @@ async function run() {
     await win.loadFile(index);
     await waitFor('استئناف الإعداد');
     await click('استئناف الإعداد');
+    await waitFor('المسار صالح');
+    assert.equal(await evaluate("document.querySelector('#dataPath').value"), selected);
+    await click('التالي');
+    await waitFor('اختبار الاتصال');
     await click('التالي');
     await until("!!document.querySelector('.au-mini.dark')");
     win.setSize(820, 610);
@@ -231,40 +246,6 @@ async function run() {
     await click('داكن');
   }
   await click('التالي');
-  await waitFor('المسار صالح');
-  await click('استعراض');
-  await until(
-    "document.querySelector('#dataPath').value.includes('بيانات') && document.body.innerText.includes('المسار صالح')",
-  );
-  if (!live) {
-    await win.loadFile(index);
-    await waitFor('استئناف الإعداد');
-    await click('استئناف الإعداد');
-    await click('التالي');
-    await click('التالي');
-    await waitFor('المسار صالح');
-    assert.equal(await evaluate("document.querySelector('#dataPath').value"), selected);
-  }
-  await click('التالي');
-  await waitFor(live ? 'تعديل سياسة النسخ' : 'الاحتفاظ بسياسة النسخ');
-  if (live) {
-    await evaluate("document.querySelector('.au-toggle input').click()");
-    await until("!document.querySelector('fieldset').disabled");
-    await evaluate("document.querySelector('.au-toggle input').click()");
-  }
-  await click('التالي');
-  await waitFor('اختبار الاتصال');
-  await click('اختبار الاتصال');
-  if (!live) {
-    await waitFor('تعذّر الاتصال');
-    assert.ok(!fs.existsSync(paths.bootstrapFile));
-    await click('اختبار الاتصال');
-    await waitFor('بانتظار جهاز الإدارة');
-  }
-  await waitFor('تم الاتصال بنجاح');
-  await until("document.querySelector('footer .au-primary')?.disabled===false");
-  await snap('database');
-  await click('التالي');
   await until("document.querySelector('h1')?.innerText==='مراجعة الإعدادات'");
   await snap('review');
   await evaluate("document.querySelector('footer .au-primary').click()");
@@ -277,7 +258,7 @@ async function run() {
   );
   await click('الدخول إلى النظام');
   await until("!!document.querySelector('#login-password')");
-  console.log('PASS Aurora welcome, appearance, storage, backup, database, review, finalization and login');
+  console.log('PASS Aurora welcome, storage, database, workstation appearance, review, finalization and login');
   assert.equal(paths.getDataPath(), selected);
   const printers = await evaluate('window.axonPrinting.listPrinters()');
   console.log('Windows printers:', printers.length);

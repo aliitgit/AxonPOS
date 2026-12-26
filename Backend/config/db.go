@@ -16,6 +16,14 @@ import (
 	mssql "github.com/microsoft/go-mssqldb"
 )
 
+// DatabaseName is the effective target for both the connection and first-run checks.
+func DatabaseName() string {
+	if name := strings.TrimSpace(os.Getenv("DB_NAME")); name != "" {
+		return name
+	}
+	return "CasherDB"
+}
+
 func InitDB(ctx context.Context) (*sql.DB, error) {
 	server := getEnv("DB_SERVER", "localhost")
 	port := getEnv("DB_PORT", "") // يفضل تركه فارغاً افتراضياً لدعم SQLEXPRESS
@@ -36,7 +44,7 @@ func InitDB(ctx context.Context) (*sql.DB, error) {
 		host += ":" + port
 	}
 	dsn := url.URL{Scheme: "sqlserver", Host: host, Path: instance}
-	q := url.Values{"database": {getEnv("DB_NAME", "CasherDB")}, "connection timeout": {"15"}}
+	q := url.Values{"database": {DatabaseName()}, "connection timeout": {"15"}}
 	if password == "" {
 		q.Set("trusted_connection", "yes")
 	} else {
@@ -90,7 +98,7 @@ func ConnectionInfo() map[string]string {
 	if os.Getenv("DB_PASSWORD_DPAPI") != "" || os.Getenv("DB_PASSWORD") != "" {
 		auth = "SQL Server"
 	}
-	return map[string]string{"server": getEnv("DB_SERVER", "localhost"), "database": getEnv("DB_NAME", "CasherDB"),
+	return map[string]string{"server": getEnv("DB_SERVER", "localhost"), "database": DatabaseName(),
 		"auth": auth, "port": os.Getenv("DB_PORT"), "tls": getEnv("DB_TLS", "compatible")}
 }
 

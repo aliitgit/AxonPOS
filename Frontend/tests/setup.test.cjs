@@ -145,3 +145,19 @@ test('update checks, downloaded state and local log use selected storage', async
     assert.equal(updater.autoInstallOnAppQuit, false);
   }
 });
+
+test('partial bootstrap resumes with the approved folder and keeps its identity', async t => {
+  const { paths, setup, restart } = fixture(t);
+  await setup.getStatus();
+  await setup.complete(paths.suggestedPath, false);
+  const previous = JSON.parse(fs.readFileSync(paths.bootstrapFile));
+  previous.setupCompleted = false;
+  fs.writeFileSync(paths.bootstrapFile, JSON.stringify(previous));
+  const next = restart().setup;
+  assert.deepEqual(await next.getStatus(), { state: 'partial', path: paths.suggestedPath });
+  await assert.rejects(next.complete(paths.suggestedPath, false));
+  await next.complete(paths.suggestedPath, true);
+  const updated = JSON.parse(fs.readFileSync(paths.bootstrapFile));
+  assert.equal(updated.installationId, previous.installationId);
+  assert.equal(updated.setupCompleted, true);
+});

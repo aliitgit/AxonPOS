@@ -1,12 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -38,19 +38,29 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	commands := make(chan []byte, 1)
 	if *managed {
 		go func() {
-			_, _ = io.Copy(io.Discard, os.Stdin)
-			cancel()
+			defer cancel()
+			// EOF still cancels startup, pending migrations and the API.
+			scan := bufio.NewScanner(os.Stdin)
+			scan.Buffer(make([]byte, 4096), 3<<20)
+			for scan.Scan() {
+				select {
+				case commands <- []byte(scan.Text()):
+				case <-ctx.Done():
+					return
+				}
+			}
 		}()
 	}
 
-	if err := run(ctx, *managed, *envFile, *migrateOnly, *initAdmin); err != nil && ctx.Err() == nil {
+	if err := run(ctx, *managed, *envFile, *migrateOnly, *initAdmin, commands); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, managed bool, envFile string, migrateOnly bool, initAdmin string) error {
+func run(ctx context.Context, managed bool, envFile string, migrateOnly bool, initAdmin string, commands <-chan []byte) error {
 	report := func(s migrations.Progress) {
 		if managed {
 			raw, _ := json.Marshal(s)
@@ -114,12 +124,18 @@ func run(ctx context.Context, managed bool, envFile string, migrateOnly bool, in
 		return errors.New("cannot load protected session key")
 	}
 	if managed {
-		// The first administrator can only be created by the existing interactive
-		// --init-admin flow. Do not expose account information via HTTP.
-		var count int
-		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM dbo.Users WHERE role_id=1").Scan(&count); err == nil && count == 0 {
-			fmt.Println("AXON_NO_ADMIN")
-		}
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case data := <-commands:
+					response := handlers.WorkstationCommand(ctx, db, data)
+					clear(data)
+					fmt.Printf("AXON_SETUP=%s\n", response)
+				}
+			}
+		}()
 	}
 	handlers.SchemaVersion = migrations.Version()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, port))

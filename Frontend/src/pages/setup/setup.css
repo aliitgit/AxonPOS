@@ -97,6 +97,32 @@
     transform: translate3d(5%, 4%, 0) rotate(4deg) scale(1.08);
   }
 }
+
+.au-layout aside {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (min-width: 1001px) and (min-height: 581px) {
+  .au-layout aside {
+    padding-block: 3vh;
+  }
+  .au-layout aside nav {
+    margin-top: 2vh;
+    gap: clamp(3px, 1vh, 16px);
+  }
+  .au-layout aside button {
+    padding-block: clamp(3px, 1vh, 16px);
+  }
+}
+@media (max-width: 1000px), (max-height: 580px) {
+  .au-layout aside {
+    flex-shrink: 0;
+    overflow: auto;
+  }
+  .au-layout aside nav {
+    min-width: max-content;
+  }
+}
 @keyframes au-drift {
   to {
     transform: scale(1.18) translate3d(3%, 0, 0);

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { setupService as setup } from '../../services/setupService';
-import { apiRequest } from '../../api/client';
+
 import { useTheme } from '../constants/ThemeContext';
 import { DEFAULT_APPEARANCE, FONT_FAMILIES } from '../constants/theme';
 import { normalizeAppearance } from '../../utils/applySystemAppearance';
@@ -9,7 +9,7 @@ import { TitleBar } from './TitleBar';
 import { Aurora, Welcome, Layout, Finalizing } from './SetupLayout';
 import { modes } from './appearance';
 import { AppearanceStep } from './AppearanceStep';
-import { Project, Storage, Backup, DatabaseStep, Review } from './Steps';
+import { AdminStep, WarehouseStep, Project, Storage, Backup, DatabaseStep, Review } from './Steps';
 import './setup.css';
 
 const draftKey = 'axon:setup-local-draft';
@@ -18,59 +18,64 @@ function draft() {
   try {
     const stored = JSON.parse(localStorage.getItem(draftKey));
     if (Object.hasOwn(modes, stored?.mode) && Object.hasOwn(FONT_FAMILIES, stored?.font_family))
-      return { ...normalizeAppearance(stored), mode: stored.mode };
+      return { ...normalizeAppearance(stored), mode: stored.mode, chosen: stored.chosen === true };
   } catch {
     /* No local choices to restore. */
   }
 }
-const identityOf = (s) => ({
-  project_name: s.project_name,
-  phone_primary: s.phone_primary,
-  location_address: s.location_address,
-  logo_data: s.logo_data,
-});
-function planOf(s) {
-  const b = s.backup_settings || {};
-  return {
-    path: s.backup_path || '',
-    auto_backup: Boolean(b.auto_backup),
-    start_time: b.start_time || '02:00',
-    scheduled: Boolean(b.start_time),
-    interval_hours: b.interval_hours || 24,
-    keep_last: b.keep_last || 10,
-  };
-}
-const inRange = (v, n) => Number.isInteger(+v) && +v >= 1 && +v <= n;
-const authorized = (token, path, method = 'GET', body) =>
-  apiRequest(path, { method, body, headers: { Authorization: 'Bearer ' + token } });
-const revoke = (token) => token && authorized(token, '/api/logout', 'POST').catch(() => {});
 
-export default function SetupPage({ onReady }) {
+const emptyAdmin = { fullName: '', username: '', password: '', confirm: '' };
+const inRange = (v, n) => Number.isInteger(+v) && +v >= 1 && +v <= n;
+function stepsFor(p) {
+  return [
+    'storage',
+    'database',
+    ...(p?.needsAdmin ? ['admin'] : []),
+    ...(p?.needsProject ? ['project'] : []),
+    'appearance',
+    ...(p?.needsWarehouse ? ['warehouse'] : []),
+    ...(p?.needsProject ? ['backup'] : []),
+    'review',
+    'finish',
+  ];
+}
+export default function SetupPage({ onReady, resume }) {
   const { toggleTheme, updateAppearance } = useTheme();
-  const [config, setConfig] = useState(null);
-  const [attempt, reload] = useState(0);
-  const [step, setStep] = useState(0);
-  const [path, setPath] = useState('');
+  const [config, setConfig] = useState(resume);
+  const [page, setPage] = useState('welcome');
+  const [path, setPath] = useState(resume?.path || '');
   const [validation, setValidation] = useState(null);
   const [style, setStyle] = useState(() => draft() || defaults);
+  const [chosen, choose] = useState(() => draft()?.chosen === true);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState(null);
-  const [settings, setSettings] = useState(null);
-  const [identity, setIdentity] = useState({});
-  const [plan, setPlan] = useState({});
-  const [editing, toggleIdentity] = useState(false);
+  const [identity, setIdentity] = useState({
+    project_name: '',
+    phone_primary: '',
+    location_address: '',
+    logo_data: '',
+  });
+  const [warehouse, setWarehouse] = useState('المخزن الرئيسي');
+  const [admin, setAdmin] = useState(emptyAdmin);
+  const [plan, setPlan] = useState({
+    auto_backup: true,
+    start_time: '02:00',
+    keep_last: 10,
+    interval_hours: 24,
+    path: '',
+  });
   const [backup, toggleBackup] = useState(false);
   const [options, setOptions] = useState({ confirm: false, shortcut: true, cleanup: false });
   const [done, setDone] = useState(0);
-  const [progressLabels, setProgressLabels] = useState([]);
+  const [labels, setLabels] = useState([]);
   const [note, setNote] = useState('');
-  const session = useRef(null);
-  const saved = useRef(null);
-  const recovery = config?.state === 'corrupt' || config?.state === 'recovery';
-  const shared = editing || backup;
+  const recovery = ['corrupt', 'recovery'].includes(config?.state);
+  const project = state?.setup;
+  const route = stepsFor(project);
 
   useEffect(() => {
+    if (resume) return;
     let active = true;
     setup
       .getStatus()
@@ -86,22 +91,16 @@ export default function SetupPage({ onReady }) {
     return () => {
       active = false;
     };
-  }, [attempt, onReady]);
+  }, [resume, onReady]);
   useEffect(() => {
-    if (step > 0 && step < 7) {
+    if (page !== 'welcome' && page !== 'finish') {
       try {
-        localStorage.setItem(draftKey, JSON.stringify(style));
+        localStorage.setItem(draftKey, JSON.stringify({ ...style, chosen }));
       } catch {
-        /* Optional resume. */
+        /* Resume is optional. */
       }
     }
-  }, [step, style]);
-  useEffect(
-    () => () => {
-      void revoke(session.current);
-    },
-    [],
-  );
+  }, [page, style, chosen]);
 
   async function run(action) {
     if (busy) return;
@@ -110,14 +109,14 @@ export default function SetupPage({ onReady }) {
     try {
       await action();
     } catch (e) {
-      fail(e.message || 'تعذّر إكمال العملية. حاول مرة أخرى.');
+      fail(e.message || 'تعذّر إكمال العملية. أعد المحاولة.');
     } finally {
       setBusy(false);
     }
   }
   async function validate(value) {
     setValidation(null);
-    setValidation(await setup.validatePath(value));
+    if (value) setValidation(await setup.validatePath(value));
   }
   function browse() {
     return run(async () => {
@@ -128,6 +127,12 @@ export default function SetupPage({ onReady }) {
       }
     });
   }
+  function go(n) {
+    setOptions((o) => ({ ...o, confirm: false }));
+    setPage(n);
+    fail('');
+    if (n === 'storage') run(() => validate(path));
+  }
   async function check() {
     let result = await setup.checkDatabase(true);
     setState(result);
@@ -136,114 +141,97 @@ export default function SetupPage({ onReady }) {
       result = await setup.checkDatabase(false);
       setState(result);
     }
-    if (result.status !== 'ready' || !result.connected || !(result.done > 0))
-      throw new Error(reasons[result.code] || 'لم يكتمل فحص قاعدة البيانات.');
-    return result;
+    if (result.status !== 'ready' || !result.connected || !result.done || !result.setup)
+      throw new Error(reasons[result.code] || 'تعذّر فحص جاهزية المشروع.');
+    if (!result.setup.needsAdmin) setAdmin(emptyAdmin);
+    return result.setup;
   }
-  function signIn(username, password) {
-    return run(async () => {
-      await check();
-      const { token } = await apiRequest('/api/login', { method: 'POST', body: { username, password } });
-      if (!token) throw new Error('لم ينجح تسجيل الدخول.');
-      try {
-        const { settings: s, setup_revision } = await authorized(token, '/api/settings');
-        if (!s?.backup_settings) throw new Error('يتطلب تعديل المشروع صلاحية إدارة الإعدادات.');
-        session.current = token;
-        setSettings({ ...s, setup_revision });
-        setIdentity(identityOf(s));
-        setPlan(planOf(s));
-      } catch (e) {
-        void revoke(token);
-        throw e;
-      }
-    });
-  }
-  function disconnect() {
-    void revoke(session.current);
-    session.current = null;
-    setSettings(null);
-    toggleBackup(false);
-    toggleIdentity(false);
-    setIdentity({});
-    setPlan({});
-    fail('');
-  }
-  function go(n) {
-    setOptions((o) => ({ ...o, confirm: false }));
-    setStep(n);
-    fail('');
-    if (n === 3) run(() => validate(path));
-  }
-  const patch = {
-    revision: settings?.setup_revision,
-    confirm: options.confirm,
-    identity: editing ? identity : undefined,
-    backup: backup
-      ? {
-          auto_backup: plan.auto_backup,
-          start_time: plan.start_time,
-          interval_hours: +plan.interval_hours,
-          keep_last: +plan.keep_last,
-        }
-      : undefined,
-    path: backup ? plan.path.trim() : undefined,
-  };
-  const tasks = [
-    ['التحقق من مجلد البيانات', () => validate(path)],
-    ['فحص اتصال SQL Server وتوافق الترحيلات', check],
-    ...(shared
-      ? [
-          [
-            backup ? 'التحقق من النسخ وحفظ إعدادات المشروع' : 'حفظ هوية المشروع',
-            async () => {
-              const key = JSON.stringify(patch);
-              if (saved.current === key) return;
-              const result = await authorized(session.current, '/api/settings/setup', 'PUT', patch);
-              if (!result.success) throw new Error('لم يتم حفظ بيانات المشروع.');
-              saved.current = key;
-            },
-          ],
-        ]
-      : []),
-    [
-      'تطبيق المظهر والخط',
-      () => {
-        toggleTheme(style.mode);
-        updateAppearance(style, 'setup');
-      },
-    ],
-    ...(config?.shortcut === 'available' && options.shortcut
-      ? [
-          [
-            'إنشاء اختصار سطح المكتب',
-            async () => {
-              if ((await setup.createShortcut()) !== 'exists')
-                throw new Error('تعذّر إنشاء الاختصار. راجع إعدادات سطح المكتب.');
-            },
-          ],
-        ]
-      : []),
-    [
-      'تجهيز المجلدات وحفظ إعدادات المحطة',
-      async () => {
-        const result = await setup.initialize(path, options.cleanup);
-        if (result.state !== 'ready') throw new Error('تعذّر اعتماد إعدادات الجهاز.');
-        if (options.cleanup && !result.cleaned) setNote('احتُفظ بملف التنصيب الأصلي.');
-        void revoke(session.current);
-        session.current = null;
-        try {
-          localStorage.removeItem(draftKey);
-        } catch {
-          /* Already committed. */
-        }
-      },
-    ],
-  ];
   function finalize() {
     return run(async () => {
-      setProgressLabels(tasks.map(([label]) => label));
+      const tasks = [
+        ['التحقق من ملفات المحطة', () => validate(path)],
+        [
+          'فحص اتصال SQL Server والترحيلات',
+          async () => {
+            const current = await check();
+            if (!current.ready && current.problem) throw new Error(current.problem);
+            if (stepsFor(current).join() !== route.join() || current.needsCash !== project.needsCash)
+              throw new Error('تغيّرت حالة المشروع. ارجع إلى المراجعة وتحقق من الخطوات المطلوبة.');
+          },
+        ],
+        ...(!project.ready
+          ? [
+              [
+                'إنشاء البيانات الأساسية والتحقق من الحفظ',
+                async () => {
+                  const result = await setup.provision({
+                    admin: project.needsAdmin
+                      ? { fullName: admin.fullName, username: admin.username, password: admin.password }
+                      : undefined,
+                    identity: project.needsProject
+                      ? {
+                          ...identity,
+                          font_family: style.font_family,
+                          font_size: style.font_size,
+                          theme_color: style.theme_color,
+                        }
+                      : undefined,
+                    warehouse: project.needsWarehouse ? warehouse : '',
+                    plan:
+                      project.needsProject && backup
+                        ? {
+                            auto_backup: plan.auto_backup,
+                            start_time: plan.start_time,
+                            keep_last: +plan.keep_last,
+                            interval_hours: +plan.interval_hours,
+                          }
+                        : undefined,
+                    path: project.needsProject && backup ? plan.path.trim() : '',
+                  });
+                  if (!result.ready) throw new Error('أعد فحص جاهزية المشروع.');
+                  setAdmin(emptyAdmin);
+                  setState((prev) => ({ ...prev, setup: result }));
+                },
+              ],
+            ]
+          : []),
+        [
+          'تطبيق مظهر المحطة',
+          () => {
+            if (chosen || config.state === 'first') {
+              toggleTheme(style.mode);
+              updateAppearance(style, 'setup');
+            }
+          },
+        ],
+        ...(config.shortcut === 'available' && options.shortcut
+          ? [
+              [
+                'إنشاء اختصار سطح المكتب',
+                async () => {
+                  if ((await setup.createShortcut()) !== 'exists')
+                    throw new Error('تعذر إنشاء الاختصار. تحقق من مجلد سطح المكتب.');
+                },
+              ],
+            ]
+          : []),
+        [
+          'التحقق النهائي واعتماد المحطة',
+          async () => {
+            const result = await setup.initialize(path, options.cleanup);
+            if (result.state !== 'ready') throw new Error('لم يتم اعتماد المحطة بعد.');
+            if (options.cleanup && !result.cleaned) setNote('احتُفظ بملف التنصيب الأصلي.');
+            try {
+              localStorage.removeItem(draftKey);
+            } catch {
+              /* Setup is already committed. */
+            }
+          },
+        ],
+      ];
+      setLabels(tasks.map(([title]) => title));
       setDone(0);
-      setStep(7);
+      setPage('finish');
       for (const [i, [, task]] of tasks.entries()) {
         await task();
         setDone(i + 1);
@@ -251,10 +239,26 @@ export default function SetupPage({ onReady }) {
     });
   }
   function next() {
-    if (step === 6) return finalize();
-    if (step === 1 && editing && !identity.project_name.trim()) return fail('اكتب اسم المشروع.');
+    if (page === 'review') return finalize();
+    if (page === 'database')
+      return run(async () => {
+        const p = await check();
+        if (!p.ready && !p.allowed) return fail('عالج المشكلة الموضحة أعلاه ثم أعد اختبار الاتصال.');
+        go(stepsFor(p)[2]);
+      });
+    if (page === 'admin') {
+      if (!admin.fullName.trim() || !admin.username.trim()) return fail('أدخل الاسم الكامل واسم المستخدم.');
+      if (
+        Array.from(admin.password.trim()).length < 12 ||
+        new TextEncoder().encode(admin.password).length > 72
+      )
+        return fail('تحقق من طول كلمة المرور.');
+      if (admin.password !== admin.confirm) return fail('كلمتا المرور غير متطابقتين.');
+    }
+    if (page === 'project' && !identity.project_name.trim()) return fail('اكتب اسم المشروع.');
+    if (page === 'warehouse' && !warehouse.trim()) return fail('اكتب اسم المخزن الرئيسي.');
     if (
-      step === 4 &&
+      page === 'backup' &&
       backup &&
       (!plan.path.trim() ||
         !plan.start_time ||
@@ -262,133 +266,111 @@ export default function SetupPage({ onReady }) {
         !inRange(plan.keep_last, 200))
     )
       return fail('حدد المسار والوقت والتكرار بين 1 و720 ساعة وعدد النسخ بين 1 و200.');
-    if (step === 5 && state?.status !== 'ready')
-      return run(async () => {
-        await check();
-        go(6);
-      });
-    go(step + 1);
+    go(route[route.indexOf(page) + 1]);
   }
-  const storage = <Storage {...{ path, validation, browse, busy, recovery }} />;
   let content;
   if (!config)
     content = (
       <div className="au-wait">
         {error || 'جارٍ فحص إعدادات الجهاز…'}
         {error && (
-          <button
-            className="au-primary"
-            onClick={() => {
-              fail('');
-              reload((x) => x + 1);
-            }}
-          >
+          <button className="au-primary" onClick={() => window.location.reload()}>
             إعادة الفحص
           </button>
         )}
       </div>
     );
-  else if (recovery)
+  else if (page === 'welcome')
     content = (
-      <section className="au-panel au-recovery">
-        <h1>استعادة مسار البيانات</h1>
-        <p>
-          {config.state === 'corrupt'
-            ? 'ملف التهيئة تالف. اختر مجلد البيانات السابق. سنحتفظ بنسخة من الملف التالف عند التأكيد.'
-            : 'المسار المحفوظ غير متاح. أعد توصيل القرص أو اختر موقع البيانات الجديد.'}
-        </p>
-        {storage}
-        {error && <div className="au-error">{error}</div>}
-        <div className="au-line">
-          <button
-            className="au-action"
-            disabled={busy}
-            onClick={() => {
-              setConfig(null);
-              fail('');
-              reload((x) => x + 1);
-            }}
-          >
-            إعادة الفحص
-          </button>
-          <button
-            className="au-primary"
-            disabled={!validation || busy}
-            onClick={() =>
-              run(async () => {
-                await setup.recoverPath(path);
-                onReady();
-              })
-            }
-          >
-            تأكيد استعادة المسار
-          </button>
-        </div>
-      </section>
+      <Welcome
+        version={config.version}
+        resume={!!draft() || !!resume || config.state !== 'first'}
+        start={() => go('storage')}
+      />
     );
-  else if (step === 0) content = <Welcome version={config.version} resume={!!draft()} start={() => go(1)} />;
-  else if (step === 7)
+  else if (page === 'finish')
     content = (
       <Finalizing
-        tasks={progressLabels}
+        tasks={labels}
         {...{ done, error, note }}
         retry={finalize}
-        back={() => go(6)}
+        back={() => go('database')}
         enter={onReady}
       />
     );
   else
     content = (
       <Layout
-        {...{ step, go, next, busy, error }}
-        disabled={(step === 3 && !validation) || (step === 6 && shared && !options.confirm)}
+        {...{ route, page, go, next, busy, error }}
+        disabled={
+          (page === 'storage' && !validation) ||
+          (page === 'review' && project?.needsProject && backup && !options.confirm)
+        }
       >
-        {step === 1 && (
+        {page === 'storage' && (
+          <>
+            {recovery && (
+              <div className="au-warning">
+                {config.state === 'corrupt'
+                  ? 'ملف التهيئة تالف. اختر مجلد البيانات السابق وسنحتفظ بنسخة من الملف عند الاعتماد.'
+                  : 'مسار البيانات السابق غير متاح. أعد توصيل القرص أو اختر مجلداً آخر.'}
+                <button className="au-link" onClick={() => window.location.reload()}>
+                  إعادة الفحص
+                </button>
+              </div>
+            )}
+            {resume && <p>مسار المحطة محفوظ. سنكمل فقط ما ينقص قاعدة المشروع.</p>}
+            <Storage {...{ path, validation, browse, busy, recovery }} locked={!!resume} />
+          </>
+        )}
+        {page === 'database' && <DatabaseStep state={state} test={() => run(check)} busy={busy} />}
+        {page === 'admin' && <AdminStep value={admin} change={setAdmin} />}
+        {page === 'project' && (
           <Project
-            {...{ settings, identity, editing, signIn, busy, state, fail, disconnect }}
-            toggle={(v) => {
-              toggleIdentity(v);
-              if (!v) setIdentity(identityOf(settings));
-            }}
+            identity={identity}
             setIdentity={(v) => setIdentity((prev) => ({ ...prev, ...v }))}
+            fail={fail}
           />
         )}
-        {step === 2 && (
+        {page === 'appearance' && (
           <AppearanceStep
             style={style}
             name={identity.project_name}
-            change={(v) => setStyle((prev) => ({ ...prev, ...v }))}
+            change={(v) => {
+              choose(true);
+              setStyle((prev) => ({ ...prev, ...v }));
+            }}
           />
         )}
-        {step === 3 && storage}
-        {step === 4 && (
+        {page === 'warehouse' && <WarehouseStep value={warehouse} change={setWarehouse} />}
+        {page === 'backup' && (
           <Backup
-            {...{ settings, plan, busy, go }}
+            {...{ plan, busy }}
             editing={backup}
-            toggle={(v) => {
-              toggleBackup(v);
-              if (!v) setPlan(planOf(settings));
-            }}
+            toggle={toggleBackup}
             change={(v) => setPlan((prev) => ({ ...prev, ...v }))}
             pick={() =>
               run(async () => {
-                const result = await authorized(session.current, '/api/settings/pick-folder');
-                if (result.path) setPlan((prev) => ({ ...prev, path: result.path }));
+                const value = await setup.backupFolder();
+                if (value) setPlan((prev) => ({ ...prev, path: value }));
               })
             }
           />
         )}
-        {step === 5 && <DatabaseStep state={state} test={() => run(check)} busy={busy} />}
-        {step === 6 && (
+        {page === 'review' && (
           <Review
-            {...{ config, settings, identity, plan, editing, backup, style, path, state, options }}
+            {...{ config, identity, plan, style, path, state, options }}
+            settings={project.needsProject}
+            admin={project.needsAdmin && admin}
+            warehouse={project.needsWarehouse && warehouse}
+            backup={project.needsProject && backup}
             change={(v) => setOptions((prev) => ({ ...prev, ...v }))}
           />
         )}
       </Layout>
     );
   return (
-    <main dir="rtl" className={'aurora ' + (step > 0 && step < 7 ? 'au-glass' : '')}>
+    <main dir="rtl" className={'aurora ' + (!['welcome', 'finish'].includes(page) ? 'au-glass' : '')}>
       <Aurora />
       <TitleBar />
       {content}
