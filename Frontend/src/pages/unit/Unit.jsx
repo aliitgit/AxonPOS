@@ -55,7 +55,7 @@ const getAvatarTone = (seed = '') => {
   return tones[value % tones.length];
 };
 
-export default function UnitsPage() {
+export default function UnitsPage({ onItemLookupDone }) {
   const [units, setUnits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -64,7 +64,7 @@ export default function UnitsPage() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(onItemLookupDone));
   const [editingUnit, setEditingUnit] = useState(null);
   const [formData, setFormData] = useState(initialFormData);
 
@@ -134,6 +134,7 @@ export default function UnitsPage() {
 
   const handleCloseModal = () => {
     if (saving) return;
+    if (onItemLookupDone) return onItemLookupDone();
     setIsModalOpen(false);
     setEditingUnit(null);
   };
@@ -159,7 +160,8 @@ export default function UnitsPage() {
         await updateUnit(editingUnit, payload);
         showToast('تم تحديث بيانات الوحدة بنجاح.');
       } else {
-        await createUnit(payload);
+        const result = await createUnit(payload);
+        if (onItemLookupDone) return onItemLookupDone({ ...payload, id: result.id });
         showToast('تمت إضافة الوحدة الجديدة بنجاح.');
       }
 
@@ -536,7 +538,7 @@ export default function UnitsPage() {
                     type="text"
                     required
                     autoFocus
-                    value={formData.name}
+                    maxLength={50} value={formData.name}
                     onChange={(event) =>
                       setFormData({ ...formData, name: event.target.value })
                     }

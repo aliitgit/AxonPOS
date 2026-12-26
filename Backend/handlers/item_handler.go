@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"casher/models"
+	"context"
 )
 
 // ItemHandler يتعامل مع كافة عمليات المواد والمنتجات
@@ -36,7 +37,7 @@ const itemSelectBase = `
 		i.id, i.name, i.category_id, c.name AS category_name,
 		i.supplier_id, s.name AS supplier_name,
 		i.warehouse_id, w.name AS warehouse_name,
-		i.is_active, ISNULL(i.is_favorite, 0) AS is_favorite, i.is_deleted, i.created_at, i.code,
+		i.is_active, ISNULL(i.is_favorite, 0) AS is_favorite, i.is_deleted, i.created_at, i.code, i.notes,
 		ISNULL(ws.current_quantity, 0) AS current_quantity
 	FROM items i
 	LEFT JOIN Categories c ON i.category_id = c.id
@@ -70,7 +71,7 @@ func (h *ItemHandler) scanItem(sc rowScanner) (models.Item, error) {
 		&item.IsFavorite,
 		&item.IsDeleted,
 		&item.CreatedAt,
-		&codeVal,
+		&codeVal, &item.Notes,
 		&currentQty,
 	)
 	if err != nil {
@@ -95,9 +96,6 @@ func (h *ItemHandler) scanItem(sc rowScanner) (models.Item, error) {
 	}
 
 	item.Quantity = currentQty
-	item.Codes = h.getItemCodes(item.ID)
-	item.Packagings = h.getItemPackagings(item.ID)
-	fillPackagingStock(item.Packagings, item.Quantity)
 	return item, nil
 }
 
@@ -161,38 +159,12 @@ func calculateTotalBaseQuantity(packagings []models.PackagingDTO) float64 {
 
 // GetItems جلب قائمة المواد مع الأكواد والتعبئات مع مراعاة صلاحيات المخازن
 func (h *ItemHandler) GetItems(w http.ResponseWriter, r *http.Request) {
-	roleID, _ := r.Context().Value("role_id").(int)
-	warehouseIDs, _ := r.Context().Value("warehouse_ids").([]int)
-
-	query := itemSelectBase
-	var rows *sql.Rows
-	var err error
-
-	if roleID == 1 {
-		rows, err = h.DB.Query(query + ` ORDER BY i.id DESC`)
-	} else {
-		if len(warehouseIDs) == 0 {
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"success": true,
-				"items":   []models.Item{},
-			})
-			return
-		}
-
-		placeholders := make([]string, len(warehouseIDs))
-		args := make([]interface{}, len(warehouseIDs))
-		for i, id := range warehouseIDs {
-			placeholders[i] = "@p" + strconv.Itoa(i+1)
-			args[i] = id
-		}
-
-		query += ` AND i.warehouse_id IN (` + strings.Join(placeholders, ",") + `) ORDER BY i.id DESC`
-		rows, err = h.DB.Query(query, args...)
-	}
+	query := itemSelectBase + itemScope + ` AND (@cursor=0 OR i.id<@cursor) ORDER BY i.id DESC OFFSET 0 ROWS FETCH NEXT 201 ROWS ONLY`
+	cursor, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+	rows, err := h.DB.QueryContext(r.Context(), query, scopeUser(r), sql.Named("cursor", cursor))
 
 	if err != nil {
-		http.Error(w, "فشل في جلب المواد: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "فشل في جلب المواد", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -201,16 +173,33 @@ func (h *ItemHandler) GetItems(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		item, err := h.scanItem(rows)
 		if err != nil {
-			http.Error(w, "خطأ أثناء قراءة بيانات المواد: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "خطأ أثناء قراءة بيانات المواد", http.StatusInternalServerError)
 			return
 		}
 		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		w.WriteHeader(500)
+		return
+	}
+	// Release the parent cursor before fetching the related packaging records.
+	var cursorNext int
+	if len(items) > 200 {
+		items = items[:200]
+		cursorNext = items[len(items)-1].ID
+	}
+	for i := range items {
+		h.enrichItem(r, &items[i])
+		if r.Context().Err() != nil {
+			w.WriteHeader(503)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
-		"items":   items,
+		"items":   items, "next_cursor": cursorNext,
 	})
 }
 
@@ -222,21 +211,38 @@ func (h *ItemHandler) GetItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	item, err := h.scanItem(h.DB.QueryRow(itemSelectBase+` AND i.id = @p1`, itemID))
+	item, err := h.scanItem(h.DB.QueryRowContext(r.Context(), itemSelectBase+` AND i.id = @p1`+itemScope, itemID, scopeUser(r)))
 	if err != nil {
 		if err == sql.ErrNoRows {
 			http.Error(w, "المادة غير موجودة", http.StatusNotFound)
 			return
 		}
-		http.Error(w, "فشل جلب المادة: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "فشل جلب المادة", http.StatusInternalServerError)
 		return
 	}
 
+	h.enrichItem(r, &item)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success": true,
 		"item":    item,
 	})
+}
+
+func (h *ItemHandler) enrichItem(r *http.Request, item *models.Item) {
+	item.Codes = h.getItemCodes(r.Context(), item.ID)
+	item.Packagings = h.getItemPackagings(r.Context(), item.ID)
+	restrictCosts(r, item.Packagings)
+	fillPackagingStock(item.Packagings, item.Quantity)
+}
+func restrictCosts(r *http.Request, pkgs []models.ItemPackaging) {
+	if grant(r, "VIEW_ITEMS") || grant(r, "ADD_ITEMS") || grant(r, "EDIT_ITEMS") || grant(r, "EDITE_ITEMS") || grant(r, "VIEW_PROFIT_REPORT") {
+		return
+	}
+	for i := range pkgs {
+		pkgs[i].PurchasePrice = 0
+		pkgs[i].CostPrice = 0
+	}
 }
 
 // insertPackagings يُدخل التعبئات (بعد normalizePackagings) ويحسب التكلفة تلقائياً ويحفظ باركوداتها
@@ -304,9 +310,13 @@ func (h *ItemHandler) CreateItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !validPackagingInput(req) {
+		sendJSONError(w, "بيانات التعبئة أو السعر غير صالحة", 400)
+		return
+	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" {
-		sendJSONError(w, "اسم المادة مطلوب", http.StatusBadRequest)
+	if req.Name == "" || !fits(req.Name, 150) {
+		sendJSONError(w, "أدخل اسم المادة بحد أقصى 150 حرفاً", http.StatusBadRequest)
 		return
 	}
 	if len(req.Packagings) == 0 {
@@ -315,7 +325,19 @@ func (h *ItemHandler) CreateItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// تحويل المعاملات النسبية القادمة من الواجهة إلى مطلقة (مرة واحدة)
+	for _, p := range req.Packagings {
+		if p.TierLevel > 1 && p.Factor <= 0 {
+			sendJSONError(w, "معامل التعبئة يجب أن يكون موجباً", 400)
+			return
+		}
+	}
 	req.Packagings = normalizePackagings(req.Packagings)
+	for _, p := range req.Packagings {
+		if p.Factor > 1e12 || p.Factor <= 0 {
+			sendJSONError(w, "معامل التعبئة غير صالح", 400)
+			return
+		}
+	}
 
 	// كود المادة: الفارغ يُحفظ NULL حتى لا يتعارض مع قيد الفرادة
 	var codeParam interface{}
@@ -323,27 +345,33 @@ func (h *ItemHandler) CreateItem(w http.ResponseWriter, r *http.Request) {
 		codeParam = c
 	}
 
-	// المخزن إلزامي: الافتراضي 1، ويُحفظ في items ويطابق WarehouseStocks
-	warehouseID := 1
-	if req.WarehouseID != nil && *req.WarehouseID > 0 {
-		warehouseID = *req.WarehouseID
+	if req.WarehouseID == nil || *req.WarehouseID <= 0 {
+		sendJSONError(w, "اختر مخزناً صالحاً", 400)
+		return
 	}
-
+	warehouseID := *req.WarehouseID
+	if !hasWarehouseAccess(r, warehouseID) {
+		forbidWarehouse(w)
+		return
+	}
 	userID, _ := r.Context().Value("user_id").(int)
 
-	tx, err := h.DB.Begin()
+	tx, err := h.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		sendJSONError(w, "فشل بدء معاملة قاعدة البيانات", http.StatusInternalServerError)
 		return
 	}
 	defer tx.Rollback()
 
+	if !validateItemReferences(w, tx, req, warehouseID) {
+		return
+	}
 	var itemID int
 	err = tx.QueryRow(`
-		INSERT INTO items (name, category_id, supplier_id, warehouse_id, code, is_active, is_favorite, is_deleted, created_at)
+		INSERT INTO items (name, category_id, supplier_id, warehouse_id, code, is_active, is_favorite, is_deleted, created_at, notes)
 		OUTPUT INSERTED.id
-		VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, 0, GETDATE())`,
-		req.Name, req.CategoryID, req.SupplierID, warehouseID, codeParam, req.IsActive, req.IsFavorite).Scan(&itemID)
+		VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, 0, GETDATE(), @p8)`,
+		req.Name, req.CategoryID, req.SupplierID, warehouseID, codeParam, req.IsActive, req.IsFavorite, req.Notes).Scan(&itemID)
 	if err != nil {
 		handleDBError(w, err)
 		return
@@ -368,7 +396,7 @@ func (h *ItemHandler) CreateItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// الرصيد الفعلي بالوحدة الصغرى المطلقة + حركة OPENING
-	totalBaseQty := calculateTotalBaseQuantity(req.Packagings)
+	totalBaseQty := round4(calculateTotalBaseQuantity(req.Packagings))
 
 	if _, err = tx.Exec(`
 		INSERT INTO WarehouseStocks (warehouse_id, item_id, current_quantity, updated_at)
@@ -459,9 +487,13 @@ func (h *ItemHandler) UpdateItem(w http.ResponseWriter, r *http.Request) {
 		sendJSONError(w, "بيانات غير صالحة", http.StatusBadRequest)
 		return
 	}
+	if !validPackagingInput(req) {
+		sendJSONError(w, "بيانات التعبئة أو السعر غير صالحة", 400)
+		return
+	}
 	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" {
-		sendJSONError(w, "اسم المادة مطلوب", http.StatusBadRequest)
+	if req.Name == "" || !fits(req.Name, 150) {
+		sendJSONError(w, "أدخل اسم المادة بحد أقصى 150 حرفاً", http.StatusBadRequest)
 		return
 	}
 
@@ -470,18 +502,27 @@ func (h *ItemHandler) UpdateItem(w http.ResponseWriter, r *http.Request) {
 		codeParam = c
 	}
 
-	tx, err := h.DB.Begin()
+	tx, err := h.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		sendJSONError(w, "فشل بدء معاملة قاعدة البيانات", http.StatusInternalServerError)
 		return
 	}
 	defer tx.Rollback()
-
+	if !lockItem(w, r, tx, itemID) {
+		return
+	}
+	if !validateItemReferences(w, tx, req, 0) {
+		return
+	}
+	if req.SetStock != nil && !grant(r, "STOCK_COUNT") {
+		forbidWarehouse(w)
+		return
+	}
 	res, err := tx.Exec(`
 		UPDATE items
-		SET name = @p1, category_id = @p2, supplier_id = @p3, code = @p4, is_active = @p5, is_favorite = @p6
+		SET name = @p1, category_id = @p2, supplier_id = @p3, code = @p4, is_active = @p5, is_favorite = @p6, notes=COALESCE(@p8,notes)
 		WHERE id = @p7 AND is_deleted = 0`,
-		req.Name, req.CategoryID, req.SupplierID, codeParam, req.IsActive, req.IsFavorite, itemID)
+		req.Name, req.CategoryID, req.SupplierID, codeParam, req.IsActive, req.IsFavorite, itemID, req.Notes)
 	if err != nil {
 		handleDBError(w, err)
 		return
@@ -492,7 +533,7 @@ func (h *ItemHandler) UpdateItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// الأكواد الإضافية فقط (باركودات التعبئات تبقى كما هي)
-if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 'PRIMARY'`, itemID); err != nil {
+	if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 'PRIMARY'`, itemID); err != nil {
 		handleDBError(w, err)
 		return
 	}
@@ -522,9 +563,27 @@ if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 
 
 	// أسعار وباركودات التعبئات الموجودة فقط (لا تغيير في الوحدات أو المعاملات)
 	pricesChanged := false
+	defaultID := 0
+	for _, p := range req.Packagings {
+		if !p.IsDefaultSale {
+			continue
+		}
+		if defaultID != 0 || p.ID <= 0 {
+			sendJSONError(w, "حدد تعبئة افتراضية واحدة مرتبطة بالمادة", 400)
+			return
+		}
+		defaultID = p.ID
+	}
+	if defaultID != 0 {
+		if _, err = tx.Exec("UPDATE item_packagings SET is_default_sale=CASE WHEN id=@p1 THEN 1 ELSE 0 END WHERE item_id=@p2", defaultID, itemID); err != nil {
+			handleDBError(w, err)
+			return
+		}
+	}
 	for _, p := range req.Packagings {
 		if p.ID <= 0 {
-			continue
+			sendJSONError(w, "تعبئة غير مرتبطة بالمادة", 400)
+			return
 		}
 		if p.PurchasePrice < 0 || p.SellPrice < 0 {
 			sendJSONError(w, "الأسعار لا يمكن أن تكون سالبة", http.StatusBadRequest)
@@ -568,7 +627,7 @@ if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 
 	// تعديل الرصيد مباشرة: الكمية الجديدة × المعامل المطلق = الرصيد الأساسي الجديد (بالقطعة الصغرى)
 	var newBalance interface{}
 	if req.SetStock != nil {
-		if req.SetStock.Quantity < 0 {
+		if !decimal4(req.SetStock.Quantity) || req.SetStock.Quantity < 0 {
 			sendJSONError(w, "الكمية لا يمكن أن تكون سالبة", http.StatusBadRequest)
 			return
 		}
@@ -593,7 +652,11 @@ if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 
 		if whID.Valid && whID.Int64 > 0 {
 			warehouseID = int(whID.Int64)
 		}
-		targetBase := req.SetStock.Quantity * factor
+		targetBase := round4(req.SetStock.Quantity * factor)
+		if !decimal4(targetBase) {
+			sendJSONError(w, "الكمية تتجاوز سعة المخزون", 400)
+			return
+		}
 
 		var currentBase float64
 		hasRow := true
@@ -606,7 +669,7 @@ if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 
 			return
 		}
 
-		delta := targetBase - currentBase
+		delta := round4(targetBase - currentBase)
 		if delta != 0 {
 			if hasRow {
 				_, err = tx.Exec(`UPDATE WarehouseStocks SET current_quantity = @p1, updated_at = GETDATE() WHERE warehouse_id = @p2 AND item_id = @p3`,
@@ -649,11 +712,11 @@ if _, err = tx.Exec(`DELETE FROM item_codes WHERE item_id = @p1 AND code_type = 
 }
 
 // دالة مساعدة لجلب أكواد المادة
-func (h *ItemHandler) getItemCodes(itemID int) []models.ItemCode {
+func (h *ItemHandler) getItemCodes(ctx context.Context, itemID int) []models.ItemCode {
 	codes := []models.ItemCode{}
-	rows, err := h.DB.Query(`SELECT id, item_id, code_value, code_type FROM item_codes WHERE item_id = @p1`, itemID)
+	rows, err := h.DB.QueryContext(ctx, `SELECT id, item_id, code_value, code_type FROM item_codes WHERE item_id = @p1`, itemID)
 	if err != nil {
-		log.Printf("getItemCodes(item %d) query error: %v", itemID, err)
+		log.Printf("getItemCodes(item %d) query error: %T", itemID, err)
 		return codes
 	}
 	defer rows.Close()
@@ -662,7 +725,7 @@ func (h *ItemHandler) getItemCodes(itemID int) []models.ItemCode {
 		var c models.ItemCode
 		var codeType sql.NullString
 		if err := rows.Scan(&c.ID, &c.ItemID, &c.CodeValue, &codeType); err != nil {
-			log.Printf("getItemCodes(item %d) scan error: %v", itemID, err)
+			log.Printf("getItemCodes(item %d) scan error: %T", itemID, err)
 			continue
 		}
 		c.CodeType = codeType.String
@@ -672,9 +735,9 @@ func (h *ItemHandler) getItemCodes(itemID int) []models.ItemCode {
 }
 
 // دالة مساعدة لجلب تعبئات المادة مع اسم الوحدة
-func (h *ItemHandler) getItemPackagings(itemID int) []models.ItemPackaging {
+func (h *ItemHandler) getItemPackagings(ctx context.Context, itemID int) []models.ItemPackaging {
 	packagings := []models.ItemPackaging{}
-	rows, err := h.DB.Query(`
+	rows, err := h.DB.QueryContext(ctx, `
 		SELECT
 			p.id, p.item_id, p.tier_level, p.unit_id, u.name AS unit_name,
 			p.factor, p.qty_per_parent, p.purchase_price, p.cost_price, p.sell_price,
@@ -684,7 +747,7 @@ func (h *ItemHandler) getItemPackagings(itemID int) []models.ItemPackaging {
 		WHERE p.item_id = @p1
 		ORDER BY p.tier_level ASC`, itemID)
 	if err != nil {
-		log.Printf("getItemPackagings(item %d) query error: %v", itemID, err)
+		log.Printf("getItemPackagings(item %d) query error: %T", itemID, err)
 		return packagings
 	}
 	defer rows.Close()
@@ -699,7 +762,7 @@ func (h *ItemHandler) getItemPackagings(itemID int) []models.ItemPackaging {
 			&factor, &qpp, &purchase, &cost, &sell,
 			&isDefault, &opening,
 		); err != nil {
-			log.Printf("getItemPackagings(item %d) scan error: %v", itemID, err)
+			log.Printf("getItemPackagings(item %d) scan error: %T", itemID, err)
 			continue
 		}
 		p.Factor = factor.Float64
@@ -710,19 +773,21 @@ func (h *ItemHandler) getItemPackagings(itemID int) []models.ItemPackaging {
 		p.IsDefaultSale = isDefault.Bool
 		p.OpeningQuantity = opening.Float64
 
-		p.Barcodes = h.getPackageBarcodes(p.ID)
+		packagings = append(packagings, p)
+	}
+	for i := range packagings {
+		p := &packagings[i]
+		p.Barcodes = h.getPackageBarcodes(ctx, p.ID)
 		if len(p.Barcodes) > 0 {
 			p.Barcode = p.Barcodes[0]
 		}
-
-		packagings = append(packagings, p)
 	}
 	return packagings
 }
 
-func (h *ItemHandler) getPackageBarcodes(packagingID int) []string {
+func (h *ItemHandler) getPackageBarcodes(ctx context.Context, packagingID int) []string {
 	barcodes := []string{}
-	rows, err := h.DB.Query(`SELECT code_value FROM item_codes WHERE packaging_id = @p1`, packagingID)
+	rows, err := h.DB.QueryContext(ctx, `SELECT code_value FROM item_codes WHERE packaging_id = @p1`, packagingID)
 	if err != nil {
 		return barcodes
 	}
@@ -762,16 +827,16 @@ func (h *ItemHandler) GetItemByBarcode(w http.ResponseWriter, r *http.Request) {
 	var purchase, cost, sell, factor sql.NullFloat64
 	var isDefault sql.NullBool
 
-	err := h.DB.QueryRow(query, barcode).Scan(
+	err := h.DB.QueryRowContext(r.Context(), query+itemScope, barcode, scopeUser(r)).Scan(
 		&pkg.ID, &pkg.ItemID, &itemName, &pkg.TierLevel, &pkg.UnitID, &pkg.UnitName,
 		&factor, &purchase, &cost, &sell, &pkg.Barcode, &isDefault,
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			h.getItemByAlternateCode(w, barcode)
+			h.getItemByAlternateCode(w, r, barcode)
 			return
 		}
-		log.Printf("GetItemByBarcode error: %v", err)
+		log.Printf("GetItemByBarcode error: %T", err)
 		http.Error(w, "حدث خطأ أثناء البحث عن الباركود", http.StatusInternalServerError)
 		return
 	}
@@ -780,6 +845,9 @@ func (h *ItemHandler) GetItemByBarcode(w http.ResponseWriter, r *http.Request) {
 	pkg.CostPrice = cost.Float64
 	pkg.SellPrice = sell.Float64
 	pkg.IsDefaultSale = isDefault.Bool
+	one := []models.ItemPackaging{pkg}
+	restrictCosts(r, one)
+	pkg = one[0]
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -790,7 +858,7 @@ func (h *ItemHandler) GetItemByBarcode(w http.ResponseWriter, r *http.Request) {
 }
 
 // getItemByAlternateCode يبحث بكود المادة (items.code) أو أكوادها الإضافية (PRIMARY)
-func (h *ItemHandler) getItemByAlternateCode(w http.ResponseWriter, code string) {
+func (h *ItemHandler) getItemByAlternateCode(w http.ResponseWriter, r *http.Request, code string) {
 	query := `
 		SELECT TOP 1 i.id, i.name
 		FROM items i
@@ -799,17 +867,19 @@ func (h *ItemHandler) getItemByAlternateCode(w http.ResponseWriter, code string)
 	`
 	var itemID int
 	var itemName string
-	if err := h.DB.QueryRow(query, code).Scan(&itemID, &itemName); err != nil {
+	if err := h.DB.QueryRowContext(r.Context(), query+itemScope, code, scopeUser(r)).Scan(&itemID, &itemName); err != nil {
 		http.Error(w, "المادة غير موجودة بهذا الباركود", http.StatusNotFound)
 		return
 	}
 
+	packages := h.getItemPackagings(r.Context(), itemID)
+	restrictCosts(r, packages)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"success":    true,
 		"item_id":    itemID,
 		"item_name":  itemName,
-		"packagings": h.getItemPackagings(itemID),
+		"packagings": packages,
 	})
 }
 
@@ -821,13 +891,15 @@ func (h *ItemHandler) DeleteItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx, err := h.DB.Begin()
+	tx, err := h.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		sendJSONError(w, "فشل بدء المعاملة", http.StatusInternalServerError)
 		return
 	}
 	defer tx.Rollback()
-
+	if !lockItem(w, r, tx, itemID) {
+		return
+	}
 	if _, err = tx.Exec(`UPDATE items SET is_deleted = 1 WHERE id = @p1`, itemID); err != nil {
 		handleDBError(w, err)
 		return
@@ -861,10 +933,102 @@ func sendJSONError(w http.ResponseWriter, message string, statusCode int) {
 func handleDBError(w http.ResponseWriter, err error) {
 	errStr := err.Error()
 	if strings.Contains(errStr, "2601") || strings.Contains(errStr, "2627") || strings.Contains(errStr, "duplicate key") {
-		log.Printf("duplicate key error: %v", err)
-		sendJSONError(w, "قيمة مكررة (كود أو باركود مستخدم مسبقاً): "+errStr, http.StatusBadRequest)
+		log.Printf("duplicate key error: %T", err)
+		sendJSONError(w, "قيمة مكررة (كود أو باركود مستخدم مسبقاً)", http.StatusBadRequest)
 		return
 	}
-	log.Printf("db error: %v", err)
-	sendJSONError(w, "حدث خطأ في قاعدة البيانات: "+errStr, http.StatusInternalServerError)
+	log.Printf("db error: %T", err)
+	sendJSONError(w, "حدث خطأ في قاعدة البيانات", http.StatusInternalServerError)
+}
+
+const itemScope = ` AND (@scopeUser=0 OR EXISTS (SELECT 1 FROM UserWarehouses uw JOIN Warehouses aw ON aw.id=uw.warehouse_id WHERE aw.is_active=1 AND aw.is_deleted=0 AND uw.user_id=@scopeUser AND uw.warehouse_id=i.warehouse_id))`
+
+func lockItem(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id int) bool {
+	var wh sql.NullInt64
+	err := tx.QueryRow("SELECT warehouse_id FROM items WITH(UPDLOCK,HOLDLOCK) WHERE id=@p1 AND is_deleted=0", id).Scan(&wh)
+	if err == sql.ErrNoRows {
+		sendJSONError(w, "المادة غير موجودة", 404)
+		return false
+	}
+	if err != nil {
+		w.WriteHeader(500)
+		return false
+	}
+	if !hasWarehouseAccess(r, int(wh.Int64)) {
+		forbidWarehouse(w)
+		return false
+	}
+	return true
+}
+func validPackagingInput(req models.CreateItemRequest) bool {
+	if len(req.Codes) > 500 || len(req.Packagings) > 3 || !fits(req.Code, 100) || req.Notes != nil && !fits(*req.Notes, 500) {
+		return false
+	}
+	for _, code := range req.Codes {
+		if !fits(code, 100) {
+			return false
+		}
+	}
+	total := 0
+	for _, p := range req.Packagings {
+		for _, code := range p.Barcodes {
+			if !fits(code, 100) {
+				return false
+			}
+		}
+		if p.OpeningQuantity < 0 || p.OpeningQuantity >= 1e14 || !decimal4(p.Factor) {
+			return false
+		}
+		total += len(p.Barcodes)
+		if p.PurchasePrice < 0 || p.PurchasePrice >= 1e14 || p.SellPrice >= 1e14 || p.SellPrice < 0 || p.Factor < 0 || p.Factor > 1e10 || total > 1000 {
+			return false
+		}
+	}
+	return true
+}
+
+func validateItemReferences(w http.ResponseWriter, tx *sql.Tx, req models.CreateItemRequest, warehouse int) bool {
+	var valid int
+	err := tx.QueryRow(`SELECT CASE WHEN
+ (@p1=0 OR EXISTS(SELECT 1 FROM Warehouses WITH(HOLDLOCK) WHERE id=@p1 AND is_active=1 AND is_deleted=0))
+ AND (@p2 IS NULL OR EXISTS(SELECT 1 FROM Categories WITH(HOLDLOCK) WHERE id=@p2 AND is_active=1 AND is_deleted=0))
+ AND (@p3 IS NULL OR EXISTS(SELECT 1 FROM Suppliers WITH(HOLDLOCK) WHERE id=@p3 AND is_active=1 AND is_deleted=0))
+ THEN 1 ELSE 0 END`, warehouse, req.CategoryID, req.SupplierID).Scan(&valid)
+	if err != nil {
+		w.WriteHeader(500)
+		return false
+	}
+	if valid != 1 {
+		sendJSONError(w, "اختر مخزناً وصنفاً ومورداً صالحين من القوائم المتاحة", 400)
+		return false
+	}
+	if warehouse == 0 {
+		return true
+	}
+	defaults := 0
+	for i, p := range req.Packagings {
+		if p.IsDefaultSale {
+			defaults++
+		}
+		if p.TierLevel != i+1 || p.UnitID <= 0 || !decimal4(p.Factor) || p.OpeningQuantity*p.Factor >= 1e14 {
+			sendJSONError(w, "راجع ترتيب التعبئات والوحدات والكميات", 400)
+			return false
+		}
+		if err := tx.QueryRow("SELECT COUNT(*) FROM Units WITH(HOLDLOCK) WHERE id=@p1 AND is_deleted=0", p.UnitID).Scan(&valid); err != nil {
+			w.WriteHeader(500)
+			return false
+		}
+		if valid != 1 {
+			sendJSONError(w, "وحدة التعبئة غير متاحة", 400)
+			return false
+		}
+	}
+	if defaults > 1 {
+		sendJSONError(w, "حدد تعبئة بيع افتراضية واحدة", 400)
+		return false
+	}
+	if defaults == 0 {
+		req.Packagings[0].IsDefaultSale = true
+	}
+	return true
 }

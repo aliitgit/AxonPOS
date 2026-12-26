@@ -191,7 +191,7 @@ func GetWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 
 		rows, err := db.QueryContext(r.Context(), query, warehouseID, categoryID, supplierID, statusFilter, search)
 		if err != nil {
-			log.Printf("GetWarehouseStockCountHandler query error: %v", err)
+			log.Printf("GetWarehouseStockCountHandler query error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -221,7 +221,7 @@ func GetWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 				&row.IsCounted, &row.HighlightColor,
 				&countedByName, &countedAt, &updatedAt,
 			); err != nil {
-				log.Printf("GetWarehouseStockCountHandler scan error: %v", err)
+				log.Printf("GetWarehouseStockCountHandler scan error: %T", err)
 				continue
 			}
 
@@ -323,7 +323,7 @@ func GetWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		if err := rows.Err(); err != nil {
-			log.Printf("GetWarehouseStockCountHandler rows error: %v", err)
+			log.Printf("GetWarehouseStockCountHandler rows error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -359,6 +359,9 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		if !optionalText(w, req.Notes, 500, "الملاحظات") {
+			return
+		}
 		if req.WarehouseID <= 0 || req.ItemID <= 0 {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -374,14 +377,22 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		// جلب الرصيد النظامي الحالي للمادة في هذا المخزن
+		tx, err := db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer tx.Rollback()
 		var sysQty float64
-		err := db.QueryRowContext(r.Context(), `
-			SELECT CAST(COALESCE(current_quantity, 0) AS FLOAT)
-			FROM dbo.WarehouseStocks
-			WHERE warehouse_id = @p1 AND item_id = @p2
-		`, req.WarehouseID, req.ItemID).Scan(&sysQty)
-		if err != nil && err != sql.ErrNoRows {
-			log.Printf("ToggleWarehouseStockCountHandler get stock error: %v", err)
+		err = tx.QueryRowContext(r.Context(), `SELECT CAST(COALESCE(ws.current_quantity,0) AS FLOAT)
+ FROM items i LEFT JOIN WarehouseStocks ws WITH(UPDLOCK,HOLDLOCK) ON ws.item_id=i.id AND ws.warehouse_id=@p1
+ WHERE i.id=@p2 AND i.is_deleted=0 AND (ws.item_id IS NOT NULL OR i.warehouse_id=@p1)`, req.WarehouseID, req.ItemID).Scan(&sysQty)
+		if err == sql.ErrNoRows {
+			forbidWarehouse(w)
+			return
+		}
+		if err != nil {
+			log.Printf("ToggleWarehouseStockCountHandler get stock error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -395,7 +406,7 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 		var prevColor string
 		var prevCountedQty, prevSnapshotQty sql.NullFloat64
 		var prevNotes sql.NullString
-		err = db.QueryRowContext(r.Context(), `
+		err = tx.QueryRowContext(r.Context(), `
 			SELECT
 				COALESCE(is_counted, 0),
 				COALESCE(NULLIF(LTRIM(RTRIM(highlight_color)), ''), N'emerald'),
@@ -408,7 +419,7 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 			&currentCounted, &prevColor, &prevCountedQty, &prevSnapshotQty, &prevNotes,
 		)
 		if err != nil && err != sql.ErrNoRows {
-			log.Printf("ToggleWarehouseStockCountHandler get prev count error: %v", err)
+			log.Printf("ToggleWarehouseStockCountHandler get prev count error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -417,7 +428,7 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if req.CountedQuantity != nil && (math.IsNaN(*req.CountedQuantity) || math.IsInf(*req.CountedQuantity, 0) || *req.CountedQuantity < 0) {
+		if req.CountedQuantity != nil && (!decimal4(*req.CountedQuantity) || *req.CountedQuantity < 0) {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -508,7 +519,7 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 				);
 		`
 
-		_, err = db.ExecContext(
+		_, err = tx.ExecContext(
 			r.Context(),
 			upsertQuery,
 			req.WarehouseID,
@@ -522,9 +533,12 @@ func ToggleWarehouseStockCountHandler(db *sql.DB) http.HandlerFunc {
 			notes,
 			updateCountMetadata,
 		)
+		if err == nil {
+			err = tx.Commit()
+		}
 
 		if err != nil {
-			log.Printf("ToggleWarehouseStockCountHandler upsert error: %v", err)
+			log.Printf("ToggleWarehouseStockCountHandler upsert error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -569,6 +583,10 @@ func ResetWarehouseStockCountsHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		var err error
+		if len(req.ItemIDs) > 1500 {
+			saleJSONError(w, 400, "عدد المواد كبير جداً")
+			return
+		}
 		if len(req.ItemIDs) == 0 {
 			_, err = db.ExecContext(r.Context(), `
 				UPDATE dbo.WarehouseStockCounts
@@ -592,7 +610,7 @@ func ResetWarehouseStockCountsHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		if err != nil {
-			log.Printf("ResetWarehouseStockCountsHandler error: %v", err)
+			log.Printf("ResetWarehouseStockCountsHandler error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,

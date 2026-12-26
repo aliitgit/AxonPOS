@@ -8,7 +8,10 @@ const isDate = value => typeof value === 'string' && Number.isFinite(Date.parse(
 
 function readBootstrap(file) {
   let raw;
-  try { raw = fs.readFileSync(file, 'utf8'); }
+  try {
+    require('./files.cjs').regularFile(file, 1024 * 1024);
+    raw = fs.readFileSync(file, 'utf8');
+  }
   catch (error) { if (error.code === 'ENOENT') return { state: 'first' }; throw error; }
   let data;
   try {
@@ -67,7 +70,12 @@ function createBootstrap(paths) {
 
   async function validatePath(input) {
     const root = await paths.validateDataPath(input);
-    return { path: root, printers: inspectPrinterSettings(paths, root) };
+    let free;
+    try {
+      const stats = fs.statfsSync(fs.existsSync(root) ? root : require('node:path').dirname(root));
+      free = stats.bavail * stats.bsize;
+    } catch { /* Some removable drives do not report capacity. */ }
+    return { path: root, printers: inspectPrinterSettings(paths, root), free };
   }
 
   async function complete(input, recovering) {

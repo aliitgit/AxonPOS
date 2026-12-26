@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"casher/models" // استبدل مسار المشروع بالمسار الصحيح لديك
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"casher/models" // استبدل مسار المشروع بالمسار الصحيح لديك
 )
 
 // GetCategoriesHandler جلب جميع الأصناف غير المحذوفة
@@ -18,9 +18,9 @@ func GetCategoriesHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY sort_order ASC, id DESC
 		`
 
-		rows, err := db.Query(query)
+		rows, err := db.QueryContext(r.Context(), query)
 		if err != nil {
-			http.Error(w, "فشل في جلب الأصناف من قاعدة البيانات: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في جلب الأصناف من قاعدة البيانات", http.StatusInternalServerError)
 			return
 		}
 		defer rows.Close()
@@ -80,8 +80,11 @@ func CreateCategoryHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if req.Name == "" {
-			http.Error(w, "اسم الصنف مطلوب", http.StatusBadRequest)
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Color, 20, "اللون") {
+			return
+		}
+		if req.SortOrder < -2147483648 || req.SortOrder > 2147483647 {
+			saleJSONError(w, 400, "رقم الترتيب غير صالح")
 			return
 		}
 
@@ -94,9 +97,9 @@ func CreateCategoryHandler(db *sql.DB) http.HandlerFunc {
 
 		var newID int
 		var createdAt string
-		err := db.QueryRow(query, req.Name, req.SortOrder, req.IsFavorite, req.Color, req.IsActive).Scan(&newID, &createdAt)
+		err := db.QueryRowContext(r.Context(), query, req.Name, req.SortOrder, req.IsFavorite, req.Color, req.IsActive).Scan(&newID, &createdAt)
 		if err != nil {
-			http.Error(w, "فشل في حفظ الصنف: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حفظ الصنف", http.StatusInternalServerError)
 			return
 		}
 
@@ -138,6 +141,13 @@ func UpdateCategoryHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "بيانات الطلب غير صالحة", http.StatusBadRequest)
 			return
 		}
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Color, 20, "اللون") {
+			return
+		}
+		if req.SortOrder < -2147483648 || req.SortOrder > 2147483647 {
+			saleJSONError(w, 400, "رقم الترتيب غير صالح")
+			return
+		}
 
 		query := `
 			UPDATE Categories 
@@ -145,9 +155,13 @@ func UpdateCategoryHandler(db *sql.DB) http.HandlerFunc {
 			WHERE id = @p6 AND is_deleted = 0
 		`
 
-		_, err = db.Exec(query, req.Name, req.SortOrder, req.IsFavorite, req.Color, req.IsActive, id)
+		result, err := db.ExecContext(r.Context(), query, req.Name, req.SortOrder, req.IsFavorite, req.Color, req.IsActive, id)
 		if err != nil {
-			http.Error(w, "فشل في تحديث الصنف: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في تحديث الصنف", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			saleJSONError(w, 404, "السجل غير موجود أو محذوف")
 			return
 		}
 
@@ -175,11 +189,15 @@ func DeleteCategoryHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		// تطبيق الحذف الناعم بتغيير is_deleted إلى 1 بدلاً من الحذف النهائي من الجدول
-		query := `UPDATE Categories SET is_deleted = 1 WHERE id = @p1`
+		query := `UPDATE Categories SET is_deleted = 1 WHERE id = @p1 AND is_deleted=0`
 
-		_, err = db.Exec(query, id)
+		result, err := db.ExecContext(r.Context(), query, id)
 		if err != nil {
-			http.Error(w, "فشل في حذف الصنف: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حذف الصنف", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			saleJSONError(w, 404, "السجل غير موجود أو محذوف")
 			return
 		}
 

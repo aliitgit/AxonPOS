@@ -1,15 +1,15 @@
-const { app, BrowserWindow, ipcMain, autoUpdater: electronUpdater } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, autoUpdater: electronUpdater } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { createBackend } = require('./electron/core/backend.cjs');
-const { authorize } = require('./electron/core/authorize.cjs');
+const { authorize, secureContents } = require('./electron/core/authorize.cjs');
 const path = require('path');
 const { createUpdater } = require('./updater.cjs');
-const { registerLicenseIpc } = require('./electron/licensing/license.ipc.cjs');
 const { registerPrinterIpc } = require('./electron/printing/printer.ipc.cjs');
 const { registerSetupIpc } = require('./electron/core/setup.ipc.cjs');
 const { createPathManager } = require('./electron/core/paths.cjs');
 const { pathToFileURL } = require('node:url');
 
+const desktopToken = require('node:crypto').randomBytes(32).toString('hex');
 const paths = createPathManager(app);
 const isDev = !app.isPackaged;
 const trustedURL = isDev
@@ -31,10 +31,15 @@ function setupBackend(context) {
     backend = createBackend({
       binary: path.join(process.resourcesPath, 'backend-bin', 'axon-backend.exe'),
       envFile: paths.backendEnv,
-      logs: paths.getLogsPath(),
+      desktopToken,
+      expectedDigest: require('./dist/backend-digest.json').sha512,
+      logs: () => {
+        try { return paths.getLogsPath(); }
+        catch { return app.getPath('userData'); }
+      },
       version: app.getVersion(),
       publish(state) {
-        autoUpdater.autoInstallOnAppQuit = state.status === 'ready' && !quitting;
+        if (!quitting) autoUpdater.autoInstallOnAppQuit = state.status === 'ready' && !!updates?.snapshot().ready;
         if (!win.isDestroyed() && !win.webContents.isDestroyed())
           win.webContents.send('axon:schema:state', state);
       },
@@ -62,6 +67,21 @@ function setupBackend(context) {
     });
   }
   backend?.start();
+}
+
+async function requireSession(token, settings = false) {
+  const base = getBackendUrl();
+  if (base && typeof token === 'string' && token.length <= 2048) {
+    try {
+      const response = await fetch(base + '/api/me', {
+        headers: { Authorization: 'Bearer ' + token, ...(!isDev && { 'X-Axon-Client': desktopToken }) },
+        redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      const user = response.ok && (await response.json()).user;
+      if (user?.id > 0 && (!settings || user.role_id === 1 || user.permissions?.includes('MANAGE_SETTINGS'))) return;
+    } catch { /* Fail closed if Go cannot confirm the grant. */ }
+  }
+  throw new Error('تحقق من تسجيل الدخول والصلاحيات.');
 }
 
 function setupAutoUpdater(mainWindow) {
@@ -92,15 +112,19 @@ function setupAutoUpdater(mainWindow) {
     log: updates.readLog,
   };
   for (const [action, handler] of Object.entries(handlers)) {
-    ipcMain.handle(`updates:${action}`, (event) => {
-      if (
-        mainWindow.isDestroyed() ||
-        event.sender !== mainWindow.webContents ||
-        !event.senderFrame ||
-        event.senderFrame !== event.sender.mainFrame
-      ) {
-        throw new Error('Update command is only available in the main window');
+    ipcMain.handle(`updates:${action}`, async (event, token) => {
+      authorize(event, () => mainWindow, trustedURL);
+      if (action === 'install' && ['incompatible', 'failed'].includes(backend?.snapshot().status)) {
+        // A newer server schema may prevent login. Only the pinned update can run.
+        const choice = await dialog.showMessageBox(mainWindow, {
+          type: 'question', buttons: ['إلغاء', 'تثبيت التحديث'], defaultId: 0, cancelId: 0,
+          message: 'يتطلب توافق قاعدة البيانات تحديث التطبيق. هل تريد تثبيت الإصدار المحمّل؟',
+        });
+        if (choice.response !== 1) return;
+      } else if (action === 'install' || action === 'log') {
+        await requireSession(token, true);
       }
+      authorize(event, () => mainWindow, trustedURL);
       return handler();
     });
   }
@@ -120,7 +144,11 @@ function createWindow() {
     icon: path.join(__dirname, 'public', 'img', 'AxonPOS.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'electron', 'printing', 'preload.printing.cjs'),
-      plugins: true,
+      plugins: true, // Chromium PDF preview
+      sandbox: true,
+      webSecurity: true,
+      devTools: isDev,
+      webviewTag: false,
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -128,32 +156,61 @@ function createWindow() {
 
   mainWindow.maximize();
 
-  ipcMain.on('window-min', () => mainWindow.minimize());
-  ipcMain.on('window-max', () => {
+  secureContents(mainWindow, trustedURL, isDev, getBackendUrl, desktopToken);
+  function windowCommand(name, run) {
+    ipcMain.on(name, event => {
+      try { authorize(event, () => mainWindow, trustedURL); } catch { return; }
+      run();
+    });
+  }
+  windowCommand('window-min', () => mainWindow.minimize());
+  windowCommand('window-max', () => {
     if (mainWindow.isMaximized()) {
       mainWindow.unmaximize();
     } else {
       mainWindow.maximize();
     }
   });
-  ipcMain.on('window-close', () => mainWindow.close());
+  windowCommand('window-close', () => mainWindow.close());
 
   const context = { getMainWindow: () => mainWindow, trustedURL, paths };
   ipcMain.handle('backend-url', (event) => {
     authorize(event, context.getMainWindow, trustedURL);
     return getBackendUrl();
   });
+  let running = false;
+  function startService() {
+    if (!running) {
+      setupBackend(context);
+      running = true;
+    }
+  }
   registerSetupIpc({
     ...context,
+    async checkDatabase(retry) {
+      startService();
+      if (retry && !quitting && backend?.url() && backend.snapshot().noAdmin) {
+        await backend.stop();
+        if (!quitting) backend.start();
+      } else if (retry && !quitting) backend?.retry();
+      const state = backend?.snapshot();
+      if (state && state.status !== 'ready') return state;
+      if (state?.noAdmin) return { ...state, status: 'failed', code: 'no-admin' };
+      try {
+        const response = await fetch(getBackendUrl() + '/api/health', {
+          headers: isDev ? {} : { 'X-Axon-Client': desktopToken },
+          redirect: 'error', signal: AbortSignal.timeout(5500),
+        });
+        const result = await response.json();
+        if (response.ok && result.db && result.schema_version > 0)
+          return { ...state, status: 'ready', connected: true, done: result.schema_version, total: result.schema_version };
+      } catch { /* The wizard must stay open until the API is healthy. */ }
+      return { ...state, status: 'failed', code: 'connection', connected: false };
+    },
     onReady() {
-      setupBackend(context);
-      const stopLicense = registerLicenseIpc({
-        authorize: event => authorize(event, context.getMainWindow, trustedURL),
-        getBackendUrl,
-      });
-      mainWindow.once('closed', stopLicense);
+      startService();
       setupAutoUpdater(mainWindow);
-      registerPrinterIpc(context);
+      registerPrinterIpc({ ...context, requireSession });
     },
   });
 
@@ -184,6 +241,7 @@ app.on('before-quit', (event) => {
     event.preventDefault();
     return;
   }
+  if (!quitting) updates?.verifyOnQuit();
   quitting = true;
   updates?.stop();
   if (!backend?.busy() && !backend?.url()) return;

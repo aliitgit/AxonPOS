@@ -1,3 +1,4 @@
+import { canOpenPage } from '../constants/navigation';
 import { PageRefresh } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Header from '../constants/header';
@@ -79,6 +80,9 @@ const allModules = [
   { id: 'settings', title: 'الإعدادات', shortcut: 'F10', icon: Settings },
 ];
 
+// The two old placeholder cards had no screens. Reports and invoices are
+// available through their concrete modules and the sales history.
+const available = mod => !['reports','invoices'].includes(mod.id) && canOpenPage(mod.id);
 const ALL_MODULE_IDS = allModules.map((m) => m.id);
 const FIXED_IDS = allModules.filter((m) => m.fixed).map((m) => m.id);
 const DEFAULT_VISIBLE_IDS = allModules
@@ -185,7 +189,7 @@ function CustomizeModulesModal({ open, onClose, visibleIds, onChangeVisibleIds, 
   if (!open) return null;
 
   const visibleSet = new Set(visibleIds);
-  const shownCount = allModules.filter((m) => m.fixed || visibleSet.has(m.id)).length;
+  const shownCount = allModules.filter(m => available(m) && (m.fixed || visibleSet.has(m.id))).length;
 
   const toggleModule = (mod) => {
     if (mod.fixed) return;
@@ -228,7 +232,7 @@ function CustomizeModulesModal({ open, onClose, visibleIds, onChangeVisibleIds, 
         </div>
 
         <div className="grid max-h-[60vh] grid-cols-2 gap-2.5 overflow-y-auto sm:grid-cols-3">
-          {allModules.map((mod) => {
+          {allModules.filter(available).map((mod) => {
             const checked = Boolean(mod.fixed) || visibleSet.has(mod.id);
             return (
               <label
@@ -276,7 +280,7 @@ function CustomizeModulesModal({ open, onClose, visibleIds, onChangeVisibleIds, 
   );
 }
 
-export default function Home() {
+export default function Home({ onLogout }) {
   const { theme, currentThemeKey } = useTheme();
   const [isCollapsed, setIsCollapsed] = useState(false);
 
@@ -325,7 +329,7 @@ export default function Home() {
       (mod) =>
         !mod.fixed &&
         visibleSet.has(mod.id) &&
-        (!mod.permission || hasPermission(mod.permission))
+        available(mod)
     );
   }, [visibleModuleIds]);
 
@@ -340,10 +344,12 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [tabNotice]);
 
-  const handleOpenTab = (input, { forceNew = false, customTitle = '', restoredSale = null } = {}) => {
+  const handleOpenTab = (input, { forceNew = false, customTitle = '', restoredSale = null, editing = false } = {}) => {
     // البحث دائماً في allModules الكاملة (حتى لو كان العنصر مخفياً من الشاشة الرئيسية)
     const item = typeof input === 'string' ? allModules.find((m) => m.id === input) : input;
-    if (!item?.id) return false;
+    if (!item?.id || !available(item)) {
+      if (item?.id !== 'item-add' || !(hasPermission('EDITE_ITEMS') || hasPermission('EDIT_ITEMS')) || !editing) return false;
+    }
 
     // يرجع true إذا فُتح التبويب أو فُعّل، و false إذا منع الحد الأقصى فتحه
     if (!forceNew) {
@@ -452,7 +458,7 @@ export default function Home() {
   };
 
   const openItemForm = (editId = null) => {
-    if (handleOpenTab('item-add')) setSelectedEditId(editId);
+    if (handleOpenTab('item-add', { editing: Boolean(editId) })) setSelectedEditId(editId);
   };
 
   const closeItemForm = () => {
@@ -485,7 +491,7 @@ export default function Home() {
 
       <PageRefresh.Provider value={refreshHandlers}>
       <div className={`flex-1 flex flex-col h-full overflow-hidden ${theme.bgPrimary}`}>
-        <Header activeTab={activeTab} />
+        <Header activeTab={activeTab} onLogout={onLogout} />
 
         <div
           className="themed-page flex items-center justify-between gap-3 overflow-x-auto border-b border-page-border bg-page-background px-4 py-2 text-xs select-none"
@@ -511,7 +517,7 @@ export default function Home() {
                       className={`h-3.5 w-3.5 ${isActive ? 'text-page-on-accent' : 'text-page-accent-text'}`}
                     />
                   )}
-                  <span className="max-w-52 truncate" title={tab.title}>{tab.title}</span>
+                  <span className="max-w-52 truncate" data-tab={tab.id} title={tab.title}>{tab.title}</span>
 
                   {!tab.fixed && (
                     <button
@@ -558,6 +564,7 @@ export default function Home() {
                       return (
                         <button
                           key={card.id}
+                          data-module={card.id}
                           type="button"
                           onClick={() => handleOpenTab(card)}
                           className="group flex min-h-28 cursor-pointer flex-col justify-between gap-3 rounded-xl border border-page-border bg-page-panel p-3.5 text-start shadow-sm transition-colors hover:border-page-accent hover:bg-page-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-accent"
@@ -649,13 +656,13 @@ export default function Home() {
 
           {activeTab === 'units' && (
             <div className="animate-fadeIn">
-              <Units />
+              <Units onItemLookupDone={itemLookup?.moduleId === 'units' ? finishItemLookup : undefined} />
             </div>
           )}
 
           {activeTab === 'warehouse' && (
             <div className="animate-fadeIn">
-              <WarehousesPage />
+              <WarehousesPage onItemLookupDone={itemLookup?.moduleId === 'warehouse' ? finishItemLookup : undefined} />
             </div>
           )}
 

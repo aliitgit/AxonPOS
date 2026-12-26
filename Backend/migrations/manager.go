@@ -19,9 +19,6 @@ type Options struct {
 	Allow      bool
 	BackupDir  string
 	Report     func(Progress)
-	// Set for interactive upgrades only. Read-only compatibility checks and
-	// authorized offline maintenance do not require an interactive session.
-	CanUpgrade func() bool
 }
 
 type Progress struct {
@@ -93,9 +90,6 @@ func run(ctx context.Context, db *sql.DB, opt Options, list []migration) (err er
 					log.Printf("migration SQL detail %d line %d", detail.Number, detail.LineNo)
 				}
 			}
-			if sqlErr.Number == 51001 {
-				log.Print(sqlErr.Message)
-			}
 		} else {
 			log.Printf("migration %s %s (%T)", p.Current, f.code, err)
 		}
@@ -155,19 +149,6 @@ func run(ctx context.Context, db *sql.DB, opt Options, list []migration) (err er
 		}
 	}
 
-	if opt.CanUpgrade != nil && !opt.CanUpgrade() {
-		emit("waiting-for-license")
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		for !opt.CanUpgrade() {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-ticker.C:
-			}
-		}
-		ticker.Stop()
-	}
 	emit("waiting-for-lock")
 	if err = acquire(ctx, conn, 60000); err != nil {
 		return err
@@ -200,21 +181,47 @@ func run(ctx context.Context, db *sql.DB, opt Options, list []migration) (err er
 			return err
 		}
 	}
-	if opt.CanUpgrade != nil && !opt.CanUpgrade() {
-		return problem("failed", "license")
+	for _, pending := range list[p.Done:] {
+		var target string
+		switch pending.name {
+		case "003_sale_unit_cost.sql":
+			target = "dbo.casherSaleItems"
+		case "004_item_notes_unicode.sql":
+			target = "dbo.items"
+		}
+		if target != "" {
+			if err = conn.QueryRowContext(ctx, "SELECT ISNULL(HAS_PERMS_BY_NAME(@p1,'OBJECT','ALTER'),0)", target).Scan(&allowed); err != nil {
+				return err
+			}
+			if allowed != 1 {
+				return problem("failed", "permissions")
+			}
+		}
+		if pending.name != "002_sessions_and_operations.sql" {
+			continue
+		}
+		if err = conn.QueryRowContext(ctx, `SELECT CASE WHEN
+   HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CREATE TABLE')=1 AND
+   HAS_PERMS_BY_NAME('dbo','SCHEMA','ALTER')=1 AND
+   HAS_PERMS_BY_NAME('dbo.Users','OBJECT','REFERENCES')=1 AND
+   HAS_PERMS_BY_NAME('dbo.Permissions','OBJECT','SELECT')=1 AND
+   HAS_PERMS_BY_NAME('dbo.Permissions','OBJECT','INSERT')=1
+   THEN 1 ELSE 0 END`).Scan(&allowed); err != nil {
+			return err
+		}
+		if allowed != 1 {
+			return problem("failed", "permissions")
+		}
 	}
 	p.Backup = "running"
 	emit("backup")
-	file, err := backup(ctx, conn, opt.BackupDir, opt.AppVersion)
+	_, err = backup(ctx, conn, opt.BackupDir, opt.AppVersion)
 	if err != nil {
 		return err
 	}
-	log.Printf("migration backup verified: %s", file)
+	log.Print("migration backup verified")
 	p.Backup = "verified"
 	for _, m := range list[p.Done:] {
-		if opt.CanUpgrade != nil && !opt.CanUpgrade() {
-			return problem("failed", "license")
-		}
 		p.Current = m.name
 		emit("migrating")
 		if err = apply(ctx, conn, m, opt.AppVersion); err != nil {

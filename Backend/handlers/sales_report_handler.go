@@ -70,7 +70,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				ORDER BY display_name ASC
 			`)
 			if err != nil {
-				log.Printf("GetSalesReportHandler users error: %v", err)
+				log.Printf("GetSalesReportHandler users error: %T", err)
 				if mode == "users" {
 					w.WriteHeader(http.StatusInternalServerError)
 					_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -105,7 +105,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				ORDER BY display_name ASC
 			`)
 			if err != nil {
-				log.Printf("GetSalesReportHandler customers error: %v", err)
+				log.Printf("GetSalesReportHandler customers error: %T", err)
 			} else {
 				defer custRows.Close()
 				for custRows.Next() {
@@ -173,7 +173,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				FROM dbo.casherSaleItems si
 				INNER JOIN dbo.casherSales s ON s.id = si.sale_id
 				LEFT JOIN dbo.Items i ON i.id = si.item_id
-				WHERE s.is_deleted = 0
+				WHERE s.is_deleted = 0 ` + saleScope + `
 				  AND si.is_deleted = 0
 				  AND CAST(s.invoice_date AS DATETIME2) >= @p1
 				  AND CAST(s.invoice_date AS DATETIME2) <= @p2
@@ -183,9 +183,9 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				ORDER BY total_sales DESC, total_qty DESC
 			`
 
-			rows, err := db.QueryContext(r.Context(), query, fromDate, toDate, userIDFilter, customerIDFilter)
+			rows, err := db.QueryContext(r.Context(), query, fromDate, toDate, userIDFilter, customerIDFilter, scopeUser(r))
 			if err != nil {
-				log.Printf("GetSalesReportHandler by_item error: %v", err)
+				log.Printf("GetSalesReportHandler by_item error: %T", err)
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]interface{}{
 					"success": false,
@@ -207,7 +207,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 					&row.TotalQty,
 					&row.TotalSales,
 				); err != nil {
-					log.Printf("GetSalesReportHandler by_item scan error: %v", err)
+					log.Printf("GetSalesReportHandler by_item scan error: %T", err)
 					continue
 				}
 				if row.TotalQty > 0 {
@@ -245,15 +245,15 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 						MAX(CAST(s.invoice_date AS DATETIME2)) AS last_sale_dt
 					FROM dbo.casherSaleItems si
 					INNER JOIN dbo.casherSales s ON s.id = si.sale_id
-					WHERE s.is_deleted = 0
+					WHERE s.is_deleted = 0 ` + saleScope + `
 					  AND si.is_deleted = 0
 					GROUP BY si.item_id
 				),
 				StockTotals AS (
 					SELECT
 						ws.item_id,
-						CAST(COALESCE(SUM(ws.quantity), 0) AS FLOAT) AS stock_qty
-					FROM dbo.WarehouseStocks ws
+						CAST(COALESCE(SUM(ws.current_quantity), 0) AS FLOAT) AS stock_qty
+					FROM dbo.WarehouseStocks ws WHERE (@scopeUser=0 OR EXISTS(SELECT 1 FROM UserWarehouses a WHERE a.warehouse_id=ws.warehouse_id AND a.user_id=@scopeUser))
 					GROUP BY ws.item_id
 				)
 				SELECT
@@ -269,7 +269,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				FROM dbo.Items i
 				LEFT JOIN LastSales ls ON ls.item_id = i.id
 				LEFT JOIN StockTotals st ON st.item_id = i.id
-				WHERE COALESCE(i.is_deleted, 0) = 0
+				WHERE COALESCE(i.is_deleted, 0) = 0 AND (@scopeUser=0 OR EXISTS(SELECT 1 FROM UserWarehouses a WHERE a.warehouse_id=i.warehouse_id AND a.user_id=@scopeUser))
 				  AND COALESCE(i.is_active, 1) = 1
 				  AND (
 					ls.last_sale_dt IS NULL
@@ -281,9 +281,9 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 					i.name ASC
 			`
 
-			rows, err := db.QueryContext(r.Context(), query, stagnantDays)
+			rows, err := db.QueryContext(r.Context(), query, stagnantDays, scopeUser(r))
 			if err != nil {
-				log.Printf("GetSalesReportHandler stagnant error: %v", err)
+				log.Printf("GetSalesReportHandler stagnant error: %T", err)
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]interface{}{
 					"success": false,
@@ -307,7 +307,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 					&lastSale,
 					&daysSince,
 				); err != nil {
-					log.Printf("GetSalesReportHandler stagnant scan error: %v", err)
+					log.Printf("GetSalesReportHandler stagnant scan error: %T", err)
 					continue
 				}
 				if lastSale.Valid {
@@ -355,7 +355,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				FROM dbo.casherSales s
 				LEFT JOIN dbo.Customers c ON c.id = s.customer_id
 				LEFT JOIN dbo.Users u ON u.id = s.created_by
-				WHERE s.is_deleted = 0
+				WHERE s.is_deleted = 0 ` + saleScope + `
 				  AND CAST(s.invoice_date AS DATETIME2) >= @p1
 				  AND CAST(s.invoice_date AS DATETIME2) <= @p2
 				  AND (@p3 IS NULL OR s.created_by = @p3)
@@ -363,9 +363,9 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 				ORDER BY s.invoice_date DESC, s.id DESC
 			`
 
-			rows, err := db.QueryContext(r.Context(), query, fromDate, toDate, userIDFilter, customerIDFilter)
+			rows, err := db.QueryContext(r.Context(), query, fromDate, toDate, userIDFilter, customerIDFilter, scopeUser(r))
 			if err != nil {
-				log.Printf("GetSalesReportHandler general error: %v", err)
+				log.Printf("GetSalesReportHandler general error: %T", err)
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]interface{}{
 					"success": false,
@@ -396,7 +396,7 @@ func GetSalesReportHandler(db *sql.DB) http.HandlerFunc {
 					&row.AmountReceived,
 					&row.OutstandingAmount,
 				); err != nil {
-					log.Printf("GetSalesReportHandler general scan error: %v", err)
+					log.Printf("GetSalesReportHandler general scan error: %T", err)
 					continue
 				}
 				if createdBy.Valid {

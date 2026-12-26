@@ -1,3 +1,4 @@
+import { hasPermission } from '../../../utils/permissionHelper';
 import React, { useState, useMemo } from 'react';
 import { X, Search, Check, UserRound } from 'lucide-react';
 import { createCustomer } from '../../../api/customers/customersapi';
@@ -11,6 +12,7 @@ export default function CustomerSelectModal({
   setSelectedCustomerId,
   showToast
 }) {
+  const canCreate = hasPermission('MANAGE_CUSTOMERS') || hasPermission('ADD_CUSTOMERS');
   const [searchQuery, setSearchQuery] = useState('');
   const [isAdding, setIsAdding] = useState(false);
 
@@ -26,7 +28,8 @@ export default function CustomerSelectModal({
 
   // الضغط على Enter لحفظ زبون جديد سريعا أو اختيار المطابق
   const handleKeyDown = async (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !isAdding && !e.repeat) {
+      e.preventDefault();
       const trimmed = searchQuery.trim();
       if (!trimmed) return;
 
@@ -38,7 +41,8 @@ export default function CustomerSelectModal({
         return;
       }
 
-      // حفظ زبون جديد فوراً عند الضغط على Enter
+      if (!canCreate) return;
+      if (trimmed.length > 150) return showToast('اسم الزبون أطول من 150 حرفاً', 'error');
       try {
         setIsAdding(true);
         const res = await createCustomer({
@@ -64,7 +68,7 @@ export default function CustomerSelectModal({
         }
       } catch (err) {
         console.error('فشل حفظ الزبون السريع:', err);
-        showToast('فشل حفظ الزبون الجديد', 'error');
+        showToast(err.message || 'فشل حفظ الزبون الجديد', 'error');
       } finally {
         setIsAdding(false);
       }
@@ -79,7 +83,7 @@ export default function CustomerSelectModal({
         <div className="flex items-center justify-between bg-slate-950 px-5 py-4 text-white">
           <div className="flex items-center gap-2">
             <UserRound className="h-5 w-5 text-teal-400" />
-            <h2 className="text-base font-extrabold">اختيار أو إضافة زبون سريع</h2>
+            <h2 className="text-base font-extrabold">{canCreate ? 'اختيار أو إضافة زبون سريع' : 'اختيار زبون'}</h2>
           </div>
           <button type="button" onClick={onClose} className="rounded-xl p-2 text-slate-300 transition hover:bg-white/10 hover:text-white cursor-pointer">
             <X className="h-5 w-5" />
@@ -94,14 +98,15 @@ export default function CustomerSelectModal({
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="ابحث عن زبون أو اكتب اسماً واضغط Enter للحفظ..."
+              disabled={isAdding}
+              placeholder={canCreate ? 'ابحث عن زبون أو اكتب اسماً واضغط Enter للحفظ...' : 'ابحث باسم الزبون أو هاتفه'}
               autoFocus
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-4 text-xs font-bold text-slate-800 outline-none focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10"
             />
           </div>
-          <p className="text-[10px] text-slate-400 px-1">
+          {canCreate && <p className="text-[10px] text-slate-400 px-1">
             💡 نصيحة: اكتب اسم الزبون الجديد واضغط <kbd className="bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded font-mono text-[9px]">Enter</kbd> لحفظه وإضافته فوراً للقائمة.
-          </p>
+          </p>}
 
           <div className="max-h-64 overflow-y-auto space-y-1.5 pt-1">
             {filteredCustomers.map(cust => {
@@ -141,7 +146,7 @@ export default function CustomerSelectModal({
             })}
             {filteredCustomers.length === 0 && (
               <div className="py-8 text-center text-xs text-slate-400">
-                لا يوجد زبون مطابق. اضغط <kbd className="bg-slate-100 border border-slate-200 px-1 py-0.5 rounded font-mono text-[9px]">Enter</kbd> لإضافة "{searchQuery}" كزبون جديد.
+                لا يوجد زبون مطابق. {canCreate && <>اضغط <kbd className="bg-slate-100 border border-slate-200 px-1 py-0.5 rounded font-mono text-[9px]">Enter</kbd> لإضافة "{searchQuery}" كزبون جديد.</>}
               </div>
             )}
           </div>

@@ -1,18 +1,19 @@
 {
   "name": "AxonPOS",
   "private": true,
-  "version": "1.0.12",
+  "version": "1.0.14",
   "type": "module",
   "main": "main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "lint": "eslint .",
+    "lint": "oxlint src electron tests main.cjs updater.cjs",
     "preview": "vite preview",
     "electron:dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
-    "build:backend": "cd ../Backend && set \"GOOS=windows\" && set \"GOARCH=amd64\" && go build -ldflags=\"-s -w -X casher/handlers.BackendVersion=%npm_package_version%\" -o ../Frontend/backend-bin/axon-backend.exe .",
-    "electron:build": "npm run build:backend && npm run build && electron-builder --win --publish never",
-    "electron:publish": "npm run build:backend && npm run build && electron-builder --win --publish always"
+    "build:backend": "cd ../Backend && set \"GOOS=windows\" && set \"GOARCH=amd64\" && go build -trimpath -buildvcs=false -ldflags=\"-s -w -X casher/handlers.BackendVersion=%npm_package_version%\" -o ../Frontend/backend-bin/axon-backend.exe .",
+    "electron:build": "npm run build:backend && npm run build && electron-builder --win --publish never && node build/verify-package.cjs",
+    "electron:publish": "npm run build:backend && npm run build && electron-builder --win --publish always",
+    "test": "node --test tests/*.test.cjs"
   },
   "build": {
     "appId": "com.axon.pos",
@@ -27,7 +28,13 @@
       "electron/**/*.cjs",
       "electron/printing/document.json",
       "electron/printing/labelOverflow.js",
-      "dist/**/*"
+      "dist/**/*",
+      "!**/*.{map,bak,pfx,pem,key}",
+      "!**/{test,tests,__tests__}/**",
+      "!**/.env*",
+      "!**/qrcode-generator/experiment/**",
+      "!**/bwip-js/{src,bin,lib}/**",
+      "!**/bwip-js/{demo.html,barcode.ps,stb_truetype.h}"
     ],
     "extraResources": [
       {
@@ -40,7 +47,10 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "public/img/AxonPOS.ico"
+      "icon": "public/img/AxonPOS.ico",
+      "signExts": [
+        "!axon-backend.exe"
+      ]
     },
     "nsis": {
       "deleteAppDataOnUninstall": false,
@@ -56,19 +66,21 @@
         "owner": "aliitgit",
         "repo": "AxonPOS"
       }
-    ]
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "beforePack": "build/backend-digest.cjs"
   },
   "dependencies": {
-    "@tailwindcss/postcss": "^4.3.3",
     "bwip-js": "^4.11.4",
-    "date-fns": "^4.4.0",
     "electron-updater": "^6.8.11",
-    "lucide-react": "^1.66.0",
     "qrcode-generator": "^2.0.4",
-    "react": "^19.3.1",
-    "react-datepicker": "^9.1.0",
-    "react-dom": "^19.3.1",
-    "react-select": "^5.10.2"
+    "semver": "7.8.6"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
@@ -77,13 +89,28 @@
     "@vitejs/plugin-react": "^6.1.2",
     "autoprefixer": "^10.6.2",
     "concurrently": "^10.0.6",
-    "electron": "^45.2.1",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "oxlint": "^1.89.0",
     "postcss": "^8.5.32",
     "tailwindcss": "^4.3.3",
     "typescript": "~7.0.2",
-    "vite": "^8.3.5",
-    "wait-on": "^9.5.1"
+    "vite": "^8.4.6",
+    "wait-on": "^9.5.1",
+    "@tailwindcss/postcss": "^4.3.3",
+    "date-fns": "^4.4.0",
+    "lucide-react": "^1.66.0",
+    "react": "^19.3.1",
+    "react-datepicker": "^9.1.0",
+    "react-dom": "^19.3.1",
+    "react-select": "^5.10.2",
+    "@electron/asar": "3.4.1",
+    "@electron/fuses": "1.8.0",
+    "js-yaml": "4.3.2"
+  },
+  "overrides": {
+    "semver@>=7 <7.8.6": "7.8.6",
+    "tar@^7": "8.2.1",
+    "minimatch@>=9 <11": "11.0.26"
   }
 }

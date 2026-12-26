@@ -1,3 +1,4 @@
+import { getStoredUser } from '../../api/session';
 import { usePageData } from '../constants/pageRefresh';
 import React, { useMemo, useState } from 'react';
 import { getUsers, createUser, updateUser, deleteUser } from '../../services/userService';
@@ -28,7 +29,7 @@ const initialFormData = {
   username: '',
   full_name: '',
   password: '',
-  role_id: 1,
+  role_id: 2,
   is_active: true,
 };
 
@@ -107,7 +108,7 @@ export default function Users({ onOpenTab }) {
         username: user.username || '',
         full_name: user.full_name || '',
         password: '',
-        role_id: Number(user.role_id) || 1,
+        role_id: Number(user.role_id) || 2,
         is_active: isUserActive(user.is_active),
       });
     } else {
@@ -124,6 +125,7 @@ export default function Users({ onOpenTab }) {
   };
 
   // التحقق المحلي (Validation) وحفظ البيانات
+  const selfEdit = Number(getStoredUser()?.id) === Number(editingUser?.id);
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (saving) return;
@@ -145,17 +147,18 @@ export default function Users({ onOpenTab }) {
       return;
     }
 
-    // 3. فالديشن كلمة المرور عند الإضافة أو التعديل
     if (!editingUser && !formData.password) {
       showToast('كلمة المرور مطلوبة للمستخدم الجديد', 'error');
       return;
     }
-// 3. فالديشن كلمة المرور عند الإضافة أو التعديل
-if (!editingUser && !formData.password) {
-  showToast('كلمة المرور مطلوبة للمستخدم الجديد', 'error');
-  return;
-}
-
+    if (cleanUsername.length > 50 || formData.full_name.trim().length > 100) {
+      showToast('اسم المستخدم أو الاسم الكامل أطول من المسموح', 'error');
+      return;
+    }
+    if (formData.password && ([...formData.password.trim()].length < 12 || new TextEncoder().encode(formData.password).length > 72)) {
+      showToast('استخدم كلمة مرور من 12 حرفاً على الأقل وبحد أقصى 72 بايت', 'error');
+      return;
+    }
     try {
       setSaving(true);
       const payload = {
@@ -410,6 +413,8 @@ return (
                     const active = isUserActive(user.is_active);
                     const admin = Number(user.role_id) === 1;
                     const deleting = deletingId === user.id;
+                    const self = Number(getStoredUser()?.id) === Number(user.id);
+                    const canManage = !self && (!admin || Number(getStoredUser()?.role_id) === 1);
 
                     return (
                       <tr key={user.id} className={`group transition-colors duration-150 ${theme.bgHover}`}>
@@ -464,7 +469,7 @@ return (
                        <td className="px-5 py-4">
   <div className="flex items-center justify-center gap-2">
     {/* زر إدارة الصلاحيات */}
-{hasPermission('MANAGE_USER_PERMISSIONS') && (
+{canManage && hasPermission('MANAGE_USER_PERMISSIONS') && (
   <button
     type="button"
     onClick={() => handleOpenPermissions(user)}
@@ -477,7 +482,7 @@ return (
 
     {/* زر التعديل */}
 {/* زر التعديل - يظهر فقط لمن يمتلك صلاحية EDIT_USERS */}
-    {hasPermission('EDIT_USERS') && (
+    {(canManage || (self && admin)) && hasPermission('EDIT_USERS') && (
       <button
         type="button"
         onClick={() => handleOpenModal(user)}
@@ -489,7 +494,7 @@ return (
     )}
 
     {/* زر الحذف */}
-    {hasPermission('DELETE_USERS') && (
+    {canManage && hasPermission('DELETE_USERS') && (
     <button
       type="button"
       onClick={() => handleDelete(user.id)}
@@ -576,7 +581,7 @@ return (
                     كلمة المرور {!editingUser && <span className={theme.textDanger}>*</span>}
                   </label>
                   <input
-                    type="password"
+                    type="password" disabled={selfEdit || Boolean(editingUser) && Number(getStoredUser()?.role_id) !== 1}
                     placeholder={editingUser ? 'اتركها فارغة لعدم التغيير' : '••••••••'}
                     value={formData.password}
                     onChange={(event) => setFormData({ ...formData, password: event.target.value })}
@@ -587,7 +592,7 @@ return (
                 <div>
                   <label className={`mb-2 block text-xs font-bold ${theme.textCard}`}>الدور والصلاحية</label>
                   <select
-                    value={formData.role_id}
+                    disabled={selfEdit || Number(getStoredUser()?.role_id) !== 1} value={formData.role_id}
                     onChange={(event) => setFormData({ ...formData, role_id: Number(event.target.value) })}
                     className={fieldClassName}
                   >
@@ -600,7 +605,7 @@ return (
                   <label className={`flex h-11 w-full cursor-pointer items-center gap-3 rounded-xl border ${theme.borderCard} ${theme.bgField} px-3.5 transition ${appearanceClasses.accentHover}`}>
                     <input
                       type="checkbox"
-                      checked={formData.is_active}
+                      disabled={selfEdit} checked={formData.is_active}
                       onChange={(event) => setFormData({ ...formData, is_active: event.target.checked })}
                       className={`h-4 w-4 cursor-pointer ${appearanceClasses.checkbox}`}
                     />

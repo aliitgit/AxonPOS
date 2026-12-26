@@ -68,21 +68,11 @@ async function run() {
     getPaths: () => ({ exports: root }),
   };
   require('../electron/printing/printer.ipc.cjs').registerPrinterIpc({
+    requireSession: async () => {},
     paths,
     getMainWindow: () => win,
     trustedURL: require('node:url').pathToFileURL(index).href,
   });
-  const valid = {
-    valid: true,
-    state: 'active',
-    license_id: 'QA-01',
-    customer: 'عميل تجريبي',
-    key_type: 'USB',
-    usb_connected: true,
-    issued_at: '2025-01-01T00:00:00Z',
-  };
-  let current = valid;
-  ipcMain.handle('axon:license:status', () => current);
   ipcMain.handle('updates:snapshot', () => ({ status: 'idle', appVersion: '1.0.11' }));
   ipcMain.handle('backend-url', () => 'http://fixture.invalid');
   const evaluate = async (s) => {
@@ -138,23 +128,6 @@ async function run() {
     await until(expr + ' && !(' + expr + ').disabled');
     await evaluate('(' + expr + ').click()');
   };
-  const removeAndReconnect = async (field) => {
-    await evaluate('window.preservedField=' + field + ';true');
-    const tabs = await evaluate("visible('span[title]').map(t=>t.title)");
-    const cart = await evaluate("localStorage.getItem('matri-pos-active-tabs-v1')");
-    current = { valid: false, state: 'missing_usb' };
-    win.webContents.send('axon:license:state', current);
-    await until("document.querySelector('#license-title') && preservedField.closest('[inert]')");
-    assert(await evaluate("document.querySelector('dialog[open]').contains(document.activeElement)"));
-    await evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
-    current = valid;
-    win.webContents.send('axon:license:state', valid);
-    await until("!document.querySelector('#license-title') && preservedField.isConnected");
-    assert(await evaluate('preservedField===(' + field + ')'));
-    assert.deepEqual(await evaluate("visible('span[title]').map(t=>t.title)"), tabs);
-    assert.equal(await evaluate("localStorage.getItem('matri-pos-active-tabs-v1')"), cart);
-    assert.deepEqual(await evaluate('logs.writes'), []);
-  };
   // Exercise Electron's real document preparation without sending anything to a spooler.
   const calls = [];
   const paper = require('../electron/printing/printer.paper.cjs');
@@ -196,12 +169,7 @@ async function run() {
 
   await open('settings');
   await press("visible('button').find(b=>b.innerText.includes('حول النظام والإصدار'))");
-  await until("document.body.innerText.includes('QA-01') && document.body.innerText.includes('عميل تجريبي')");
-  assert(
-    await evaluate(
-      "document.body.innerText.includes('بدون انتهاء') && !document.querySelector('#license-info').parentElement.querySelector('input')",
-    ),
-  );
+  await until("document.body.innerText.includes('1.0.11') && btn('فحص التحديث الآن')");
   await press("visible('button').find(b=>b.innerText.includes('الطابعات والأجهزة'))");
   await click('الليبلات والباركود');
   await until("preview().includes('4006381333931')");
@@ -316,8 +284,6 @@ async function run() {
   await press("visible('button').find(b=>b.innerText.includes('التعبئات والمخزون'))");
   await click('0012AB');
   await evaluate("change(visible('input[placeholder*=باركود]')[1],'KEEP')");
-  await removeAndReconnect("visible('input').find(i=>i.value==='KEEP')");
-  console.log('PASS license info and removal inside an edited invoice, tabs and unsaved changes');
   await press("btn('طباعة',1)");
   await until("preview().includes('0012AB') && !btn('تصدير PDF').disabled");
   assert.equal(await evaluate('logs.jobs.at(-1).item.price'), 12500);
@@ -342,13 +308,11 @@ async function run() {
       const row = `visible('button[title="تفاصيل وتعديل المادة"]')[0]`;
       await until(row);
       // POS hydrates available stock asynchronously after the tab first opens.
-      await until("JSON.parse(localStorage.getItem('matri-pos-active-tabs-v1'))[0].cart[0].availableStock===99");
-      await removeAndReconnect(row);
+      await until("JSON.parse(localStorage.getItem('matri-pos-active-tabs-v1:7'))[0].cart[0].availableStock===99");
       assert.equal(
-        await evaluate("JSON.parse(localStorage.getItem('matri-pos-active-tabs-v1'))[0].cart[0].qty"),
+        await evaluate("JSON.parse(localStorage.getItem('matri-pos-active-tabs-v1:7'))[0].cart[0].qty"),
         2,
       );
-      console.log('PASS license lock and resume POS cart');
     }
     await press('visible(\'button[title="' + title + '"]\')[0]');
     await press("visible('button').find(b=>b.innerText.includes('التعبئات والمخزون'))");
@@ -359,7 +323,7 @@ async function run() {
     await until("btn('96385074')");
     if (id === 'pos')
       assert.equal(
-        await evaluate("JSON.parse(localStorage.getItem('matri-pos-active-tabs-v1'))[0].cart[0].qty"),
+        await evaluate("JSON.parse(localStorage.getItem('matri-pos-active-tabs-v1:7'))[0].cart[0].qty"),
         2,
       );
     await evaluate("tab('" + tab + "').querySelector('button').click()");

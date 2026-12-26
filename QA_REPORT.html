@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Axon POS | تقرير التحقق المحلي</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#183348;background:#f3f7f9;font:15px/1.8 "Segoe UI",Tahoma,sans-serif}
+main{max-width:1340px;margin:auto;padding:24px}header{border-radius:20px;padding:24px 28px;background:#112c3e;color:#fff;border-bottom:5px solid #22aa9c}
+h1,h2,p{margin:0 0 9px}h1{font-size:clamp(24px,4vw,32px)}h2,summary{font-size:19px;font-weight:700}header p{color:#c0deea}header b{color:#72e3ca}section,details,article{margin:16px 0;background:#fff;border:1px solid #dce6ed;border-radius:16px;padding:20px}
+nav,.tools,.grid{display:flex;gap:12px;flex-wrap:wrap;align-items:center}nav a{color:#ccfff4;font-weight:600}article{flex:1;min-width:132px;margin:0;padding:14px}article strong{display:block;font-size:30px;line-height:1.2;color:#107668}
+.grid{margin-top:16px;align-items:stretch}article:nth-child(6) strong{color:#94510a}small,article,output{color:#466176;font-size:14px}
+table{border-collapse:collapse;width:100%;min-width:690px;font-size:14px;text-align:right}th,td{padding:12px;border-bottom:1px solid #dce6ed;vertical-align:top}th{color:#33546b;background:#eff5f8;white-space:nowrap}
+#issues table{min-width:960px}#issues td:first-child{min-width:115px}td[dir=ltr]{font-variant-numeric:tabular-nums;text-align:right}td[dir=ltr]+td[dir=ltr]{font-weight:bold}
+.wrap{overflow:auto;margin-top:13px}tr:last-child td{border:0}tr:hover{background:#f6fafa}.pass,.limit{font-weight:600;border-radius:9px;padding:4px 9px;white-space:nowrap;background:#ddf6ee;color:#085e51}.limit{background:#fff2d9;color:#85470d}
+button,select{font:inherit;border:1px solid #c4d5de;border-radius:9px;background:#fff;padding:6px 12px;color:inherit;cursor:pointer}button{background:#166d68;color:white;border:none}summary{cursor:pointer}code,pre{direction:ltr;unicode-bidi:isolate;overflow-wrap:anywhere}pre{white-space:pre-wrap;text-align:left;border-radius:12px;padding:15px;background:#102c3d;color:#ebfffa;font:14px/1.8 Consolas,monospace}
+li{margin:6px 0}ul{padding-inline-start:22px}.note{border-inline-start:4px solid #14a190;background:#f0faf8;padding:12px}details p{margin-top:12px}
+@media(max-width:680px){main{padding:10px}section,header,details{padding:13px}.grid{gap:6px}article{min-width:42%}.tools label,.tools select{width:100%}}
+@media print{body,header,header p,header b{color:#111;background:white}main{padding:0}nav,.tools,button{display:none}.wrap{overflow:visible}table,#issues table{min-width:0;font-size:10px}td,th{padding:5px}tr{break-inside:avoid}section{border:none;padding:5px}article{min-width:70px}article strong{font-size:19px}}
+</style>
+<main>
+<header><b dir="ltr">AXON POS &nbsp; / &nbsp; 1.0.13</b><h1>تقرير الاختبار والتحقق المحلي</h1>
+<p>26 كانون الأول 2026 · Windows x64 · SQL Server Express · <bdi>CasherDB_QA</bdi> · تشغيل <bdi>QAb2cc5915</bdi></p>
+<nav><a href="#finance">الأرصدة</a><a href="#issues">الملاحظات</a><a href="#scope">التغطية</a><a href="#limits">ما بقي</a><a href="#files">التفاصيل</a></nav></header>
+<div class="grid"><article><strong>73</strong>الاختبارات المنفذة</article><article><strong>73</strong>ناجحة</article><article><strong>0</strong>فاشلة</article><article><strong>17</strong>النتائج والملاحظات</article><article><strong>14</strong>أُصلحت وتحقّقنا منها</article><article><strong>3</strong>قيود باقية</article></div>
+<section id="finance"><h2>نتائج الحسابات بالدينار العراقي</h2>
+<p class="note">عند استلام 60,000 عن فاتورة 40,000 خُصّص 20,000 للدين السابق. انخفض الدين إلى 80,000 ثم إلى <b>50,000</b> بعد السند. سجّل الصندوق 90,000. استمرت تجارب التعديل والإلغاء بعد هذه النقطة.</p>
+<p>القيم هي أرصدة بعد كل عملية ما لم يُذكر مقياس مختلف. الموجب بذمة الزبون والسالب لصالحه. حُسب المتوقع مستقلاً ثم قورن بالمخزن في SQL وبمخرجات المسارات المعنية.</p>
+<div class="wrap"><table><thead><tr><th>الحالة</th><th>المدخلات</th><th>المتوقع</th><th>الفعلي</th><th>النتيجة</th></tr></thead><tbody><tr><td>رصيد افتتاحي</td><td>ذمة سابقة</td><td dir="ltr">100,000</td><td dir="ltr">100,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>بيع يتضمن تسديداً سابقاً</td><td>فاتورة 40,000 − واصل 60,000</td><td dir="ltr">80,000</td><td dir="ltr">80,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>قبض</td><td>80,000 − سند 30,000</td><td dir="ltr">50,000</td><td dir="ltr">50,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>إجمالي المقبوضات</td><td>الصندوق وتقرير الديون حتى هذه النقطة</td><td dir="ltr">90,000</td><td dir="ltr">90,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>ربح الفاتورة</td><td>40,000 − تكلفة 30,000</td><td dir="ltr">10,000</td><td dir="ltr">10,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>تسديد كامل</td><td>50,000 − 50,000</td><td dir="ltr">0</td><td dir="ltr">0</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>تعديل السند</td><td>زيادة السند من 50,000 إلى 60,000</td><td dir="ltr">-10,000</td><td dir="ltr">-10,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>إلغاء السند المعدّل</td><td>عكس 60,000</td><td dir="ltr">50,000</td><td dir="ltr">50,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>دفع جزئي إلكتروني</td><td>20,000 − خصم 1,000 − دفعة 5,000</td><td dir="ltr">64,000</td><td dir="ltr">64,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>تعديل الفاتورة ثم حذفها</td><td>صار الرصيد 60,000 ثم عُكس أثرها</td><td dir="ltr">50,000</td><td dir="ltr">50,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>بيع وقبض متزامنان</td><td>عمليتا بيع بـ40,000 لكل منهما، ثم سندا 10,000 و20,000</td><td dir="ltr">100,000</td><td dir="ltr">100,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>قائمة مبيعات جزئية</td><td>قائمة 20,000 دُفع منها 10,000</td><td dir="ltr">110,000</td><td dir="ltr">110,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>إكمال الدفعة وإلغاء القائمة</td><td>تسوية الفرق ثم عكس القائمة المدفوعة</td><td dir="ltr">100,000</td><td dir="ltr">100,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>رصيد بعد بيع كسري</td><td>0.1234 × 12.349 = 1.5238666</td><td dir="ltr">100,001.5239</td><td dir="ltr">100,001.5239</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>بعد عكس البيع الكسري</td><td>العودة إلى الرصيد قبل البيع</td><td dir="ltr">100,000</td><td dir="ltr">100,000</td><td><span class="pass">مطابق</span></td></tr>
+<tr><td>تكلفة تاريخية بعد التسعير</td><td>أربع مبيعات × 30,000</td><td dir="ltr">120,000</td><td dir="ltr">120,000</td><td><span class="pass">مطابق</span></td></tr></tbody></table></div>
+<p><b>المخزون</b> · بدأ الاختبار بثلاثة كراتين، في كل منها 4 باكيتات × 5 قطع. انخفض الرصيد من 60 إلى 40 ثم وصل إلى ‎−20. أعطى جرد 1.5 قطعة فرقاً قدره 21.5 دون تعديل المخزون تلقائياً. أعطت تسوية 1.25 كرتون 25 قطعة. تطابق الرصيد مع مجموع الحركات.</p>
+</section>
+<section id="issues"><h2>المشاكل والإجراءات</h2>
+<div class="tools"><label>القسم <select id="area"><option value="">الكل</option><option>تقرير الديون</option><option>كشف الحساب</option><option>الأرباح</option><option>المواد</option><option>النماذج</option><option>التواريخ</option><option>العملاء</option><option>المبيعات والمخزون</option><option>التبويبات</option><option>الصلاحيات</option><option>الحسابات</option><option>بيئة الاختبار</option><option>المراجعة البرمجية</option></select></label><label>الحالة <select id="status"><option value="">الكل</option><option>تم الإصلاح</option><option>قيد قائم</option></select></label><label>الخطورة <select id="level"><option value="">الكل</option><option>عالية</option><option>متوسطة</option><option>منخفضة</option></select></label>
+<button id="reset">مسح الفلاتر</button><output aria-live="polite"></output></div>
+<div class="wrap"><table><thead><tr><th>الرقم والقسم</th><th>المشكلة</th><th>الإجراء</th><th>الخطورة</th><th>الحالة</th><th>إعادة الاختبار</th></tr></thead><tbody>
+<tr data-area="تقرير الديون" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-01</bdi><br><b>تقرير الديون</b></td><td>جمع التقرير سندات القبض وحدها وأغفل 60,000 من دفعات الفواتير.</td><td>جُمعت دفعات الفواتير والسندات غير الملغاة مرة واحدة، واعتمد الدين الدائم على رصيد الحساب.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>تطابق المقبوض مع الصندوق عند 90,000 والدين عند 50,000.</td></tr>
+<tr data-area="كشف الحساب" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-02</bdi><br><b>كشف الحساب</b></td><td>ظهر صافي التغيّر كدفعات، ولم يتبع الملخص الفترة المختارة.</td><td>فُصل المدين والدائن والافتتاح والتسويات، وأضيف رصيد ما قبل الفترة وحالة الحساب نصياً.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>نجح اختبار الفترة الفارغة والتصفية وسند القبض والرصيد الدائن.</td></tr>
+<tr data-area="كشف الحساب" data-level="متوسطة" data-status="تم الإصلاح"><td><bdi>QA-03</bdi><br><b>كشف الحساب</b></td><td>صَعُب ربط القيد بمستنده، وحُسب مجموع السطر المعروض من السعر والكمية قبل خصم السطر.</td><td>أُضيف عرض المستند من المرجع ضمن الصلاحيات وأُخذ صافي السطر المحفوظ.</td><td>متوسطة</td><td><span class="pass">تم الإصلاح</span></td><td>فُتحت الفاتورة والسند من الكشف وتحقق الاختبار من 60,000 و30,000. لم تُختبر بصرياً جميع صور الخصم.</td></tr>
+<tr data-area="الأرباح" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-04</bdi><br><b>الأرباح</b></td><td>رفع تعديل تكلفة الشراء كلفة أربع مبيعات سابقة من 120,000 إلى 124,000.</td><td>يحفظ الترحيل 003 تكلفة كل تعبئة عند البيع الجديد. ولا يأخذ الخادم التكلفة من المتصفح.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>بعد إعادة التسعير بقيت كلفة المبيعات المسجلة بعد الترحيل 120,000 وسعر السطر الأصلي 40,000.</td></tr>
+<tr data-area="المواد" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-05</bdi><br><b>المواد</b></td><td>قبل الخادم بيع مادة معطلة.</td><td>ربط التحقق بالمادة والتعبئة والمخزن الفعلي وحالتهم مع إبقاء البيع بمخزون سالب.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>رُفضت المادة المعطلة والتعبئة غير المرتبطة وقُبل الرصيد السالب.</td></tr>
+<tr data-area="المواد" data-level="متوسطة" data-status="تم الإصلاح"><td><bdi>QA-06</bdi><br><b>المواد</b></td><td>فُقدت الملاحظات عند حفظ المادة. وأعاد SQL علامات استفهام عند كتابة العربية في الحقل القديم.</td><td>رُبط الحقل بالقراءة والحفظ وحُوّل إلى nvarchar(500) في الترحيل 004.</td><td>متوسطة</td><td><span class="pass">تم الإصلاح</span></td><td>رجع النص العربي المطابق بعد تعديل المادة وإعادة فتحها.</td></tr>
+<tr data-area="النماذج" data-level="متوسطة" data-status="تم الإصلاح"><td><bdi>QA-07</bdi><br><b>النماذج</b></td><td>قبلت خمسة نماذج اسماً من مسافات، ونجحت بعض التعديلات ظاهرياً بعد حذف السجل.</td><td>تحقق مزدوج من الأسماء والأطوال مع فحص عدد السجلات المعدلة.</td><td>متوسطة</td><td><span class="pass">تم الإصلاح</span></td><td>اجتازت الأصناف والوحدات والموردون والمخازن والعملاء اختبارات الإضافة والتعديل والحذف والحدود.</td></tr>
+<tr data-area="التواريخ" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-08</bdi><br><b>التواريخ</b></td><td>استُبدل تاريخ غير صالح بتاريخ اليوم، وتجاهلت التقارير بعض الفترات غير الصحيحة.</td><td>رُفض التاريخ الصريح غير الصحيح والفترة المعكوسة. بقي تاريخ اليوم افتراضياً عند عدم إدخال التاريخ.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>أُعيد 400 لفاتورة وسند بتاريخ 30 شباط، ولتواريخ وفترات خاطئة في خمسة مسارات.</td></tr>
+<tr data-area="العملاء" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-09</bdi><br><b>العملاء</b></td><td>كان حذف زبون أو تحويله إلى نقدي ممكناً بوجود رصيد غير مسدد.</td><td>أُضيف شرط الرصيد في عملية الكتابة ومنع اعتماد حقل رصيد فارغ أو تعذر تحميله.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>رُفض الحذف والتحويل عند 50,000، وبقي الحساب والقيد والكشف متطابقين.</td></tr>
+<tr data-area="المبيعات والمخزون" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-10</bdi><br><b>المبيعات والمخزون</b></td><td>كان ممكناً إرسال كميات أدق من سعة التخزين وتسجيل إجماليات تختلف عن ناتج الأسطر.</td><td>تحقق الخادم من الدقة ووحّد تقريب السطر وحركة المخزون وعكسها إلى أربع منازل.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>رُفضت 0.00001، ونجح بيع 0.1234 بتكلفة بيع للوحدة 12.349 ثم عكسه دون فرق.</td></tr>
+<tr data-area="التبويبات" data-level="متوسطة" data-status="تم الإصلاح"><td><bdi>QA-11</bdi><br><b>التبويبات</b></td><td>افتقر نموذج المادة للإضافة السريعة للوحدات والمخازن، وقد تبقى القوائم المحمّلة قديمة.</td><td>استُخدمت نماذج الإنشاء الحالية مع الاختيار التلقائي وتحديث بيانات التبويبات المفتوحة بعد تغيّر السجلات.</td><td>متوسطة</td><td><span class="pass">تم الإصلاح</span></td><td>أنشأ Electron الصنف والمورد والمخزن والوحدة، وتحقق SQL من سجل واحد لكل منها. بقيت مسودة المادة عند فشل الاتصال.</td></tr>
+<tr data-area="الصلاحيات" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-12</bdi><br><b>الصلاحيات</b></td><td>ظهرت اختصارات وإنشاء زبون سريع لمستخدم لا يملك صلاحية التنفيذ.</td><td>وُحّدت صلاحيات التنقل وأُخفيت أدوات الإنشاء عن غير المخوّل، مع بقاء التحقق في الخادم.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>نجحت واجهة المستخدم المحدود واختبارات المنع المباشر لأربعة أدوار.</td></tr>
+<tr data-area="الحسابات" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-13</bdi><br><b>الحسابات</b></td><td>لم يتوفر مسار آمن لتغيير الموظف كلمة مروره بنفسه.</td><td>يتحقق الخادم من الكلمة الحالية ويربط العملية بصاحب الجلسة، ثم يسجلها ويبطل جلساته.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>رُفضت الكلمة الخاطئة وتغيير المعرّف. بطل الرمز السابق وفشل الدخول بالكلمة القديمة ونجح بالجديدة.</td></tr>
+<tr data-area="الحسابات" data-level="عالية" data-status="تم الإصلاح"><td><bdi>QA-14</bdi><br><b>الحسابات</b></td><td>احتاجت إدارة الحسابات إلى ضمان بقاء مدير فعال عند تعديل الصلاحيات.</td><td>أُضيف تحقق داخل المعاملة مع منع حذف الحساب الحالي أو تعطيله أو سحب دوره.</td><td>عالية</td><td><span class="pass">تم الإصلاح</span></td><td>رُفضت العمليات الثلاث على قاعدة اصطناعية فيها مدير واحد، وبقيت جلسته صالحة.</td></tr>
+<tr data-area="الأرباح" data-level="متوسطة" data-status="قيد قائم"><td><bdi>QA-15</bdi><br><b>الأرباح</b></td><td>لا تحتوي أسطر ما قبل 003 على تكلفة موثوقة بتاريخ البيع.</td><td>بقي حسابها بالطريقة السابقة من التكلفة المتاحة. لم تُكتب تكلفة مفترضة في السجلات القديمة.</td><td>متوسطة</td><td><span class="limit">قيد قائم</span></td><td>يستمر تأثر تقدير ربح تلك الأسطر القديمة بتكلفة المادة الحالية.</td></tr>
+<tr data-area="بيئة الاختبار" data-level="متوسطة" data-status="قيد قائم"><td><bdi>QA-16</bdi><br><b>بيئة الاختبار</b></td><td>احتوت QA قبل التنفيذ على 83 رأس فاتورة دون أسطر تفصيلية و71 حركة حساب.</td><td>حُفظت السجلات وعُزلت المقارنات بعميل ومستخدم ومادة مميزة لكل تشغيل.</td><td>متوسطة</td><td><span class="limit">قيد قائم</span></td><td>لا تصلح البيانات السابقة وحدها لمطابقة تكاليف المبيعات التاريخية.</td></tr>
+<tr data-area="المراجعة البرمجية" data-level="منخفضة" data-status="قيد قائم"><td><bdi>QA-17</bdi><br><b>المراجعة البرمجية</b></td><td>بقيت 87 ملاحظة من فحص الواجهة، منها اعتماديات React ومتغيرات غير مستخدمة.</td><td>عُزلت الملاحظات عن نتيجة الاختبارات الوظيفية.</td><td>منخفضة</td><td><span class="limit">قيد قائم</span></td><td>انتهى الفحص دون أخطاء مانعة، ولم يُجرَ تنظيف عام خارج نطاق الاختبار.</td></tr>
+</tbody></table></div></section>
+<section id="scope"><h2>كيف حُسبت النتائج</h2><p>الأرقام تخص الجولة الأخيرة بعد التصحيح. حُسبت حالات Go النهائية دون إعادة عدّ المجموعات الأب، واحتُسب اختبار Electron المتصل بالقاعدة ضمن Go مرة واحدة. لا تدخل محاولات التشخيص أو البناء أو الاختبارات المتروكة في عدد النجاحات.</p>
+<div class="wrap"><table><thead><tr><th>المجموعة</th><th>ناجح</th><th>نطاق التحقق</th></tr></thead><tbody>
+<tr><td>Go</td><td>49</td><td>اختبارات الوحدات والمسارات وSQL والترحيلات وواجهة Electron الحية. تحقق التطبيق من هوية القاعدة واستخدم مستخدماً مؤقتاً بلا تسجيل دخول داخلها. عُطّلت حسابات التشغيل وأُبطلت جلساتها بعد الاختبار.</td></tr>
+<tr><td>Node</td><td>17</td><td>الإعداد والأمان والمحدّث وملخص الكشف ودقة الكسور وتصفية الفترة.</td></tr>
+<tr><td>Electron منفصل</td><td>5</td><td>أمان النافذة وبوابة الترحيل والإعداد والخروج والليبلات وطباعة البيع. تشمل بيانات محاكاة وفحص PDF وإعادة تشغيل وحفظ الإعدادات.</td></tr>
+<tr><td>مطابقة SQL</td><td>1</td><td>فُحصت 13 سلسلة حساب و13 رصيد مخزون تجريبياً عبر جولات الاختبار. لم تظهر فروق بين الأرصدة والحركات.</td></tr>
+<tr><td>الملف المضمّن بالحزمة</td><td>1</td><td>بدأ خادم النسخة المجمعة مرتين في ملف تعريف معزول. نجح اتصال قاعدة الاختبار بإصدار مخطط 4 ورُفض طلب سطح المكتب بلا هوية العميل.</td></tr>
+</tbody></table></div>
+<p><b>تجربة الواجهة</b> · تم تسجيل الدخول والخروج، وإضافة صنف ومورد ومخزن ووحدة وزبون عبر الواجهة، وتجربة فشل حفظ وإعادة محاولة بطيئة وفلترة الكشف وفتح المستندات. اختُبر الثيمان عند 1024×700 والتصفح عند 1280×720. شمل اختبار الفتح وإغلاق التبويبات 17 شاشة إضافة إلى الرئيسية ونموذج المادة والكشف. لا يعني فتح الشاشة اختبار كل زر أو حوار فيها.</p>
+<p><b>الصلاحيات والاستقرار</b> · اختُبرت حسابات مدير وكاشير ومخزن ومحاسبة ومحدود، وتغيير منح جلسة وتعطيلها ورفض العمليات المباشرة. تكرر الطلب المالي نفسه فأُنشئت فاتورة واحدة وأُعيد 409 للمحاولة الثانية. نُفذت عمليتا بيع ودفعتان بطلبات متوازية محلية. رُفض تعديل الرصيد القديم عند التعارض. جُرّبت استجابة 503 مع اتصال مغلق والتعافي بخادم جديد.</p>
+<p><b>الترقية</b> · بدأ مخطط QA بالإصدار 2. اختُبرت الترقية إلى 3 ثم 4 بمدير الترحيلات، مع تحقق النسخة الاحتياطية واستعادتها باسم مؤقت مستقل وإعادة الترقية ومطابقة الأعداد والبصمات. لم يُستبدل أصل قاعدة الاختبار. اختُبرت حالة المدير الوحيد والترقية الأمنية في قواعد اصطناعية منفصلة مؤقتة.</p>
+</section>
+<section id="limits"><h2>اختبارات لم تُنفّذ وحدود النتائج</h2><ul>
+<li>لم تُشغّل قاعدة العملاء أو نسخة مطوّر. قاعدة QA فيها سجلات سابقة. اختُبرت البداية الفارغة بمكوّنات اختبار وإعداد محلي، وتُرك <code>TestSQLServer</code> لأنه يتطلب نسخة من قاعدة تسبق سجل الترحيلات.</li>
+<li>لا توجد دورة مشتريات ودفتر موردين أو مسارات مستقلة لمرتجع بيع أو سند صرف أو تحويل بين المخازن ضمن المسارات الحالية. شمل الاختبار بيانات الموردين وتخفيض الكمية وتعديل البيع وإلغاءه. لا يُعد ذلك اختبار مرتجعات مستقلة.</li>
+<li>لم يُطبع على ورق فعلي أو ماسح باركود حقيقي. اقتصر التحقق على القوالب والمعاينة والتصدير وحفظ الإعدادات.</li>
+<li>لم تُختبر شبكة أجهزة فعلية أو فصل خدمة SQL المشتركة أو قتل عملية في منتصف اعتماد SQL. لا يغطي الاختبار المتزامن جميع تعارضات تعديل نفس الفاتورة أو أحمالاً كبيرة طويلة المدى.</li>
+<li>لم تُنفّذ ترقية مثبت Windows على جهاز عميل أو عملية تنزيل من GitHub أو جلسة دعم عن بُعد. جرى فحص إعداد المزوّد ومراحل التحديث محلياً. لم يُنشر أي إصدار. لا تتوفر شهادة محلية لتوقيع المثبّت.</li>
+<li>تحتاج الاستعادة الإدارية برمز لمرة واحدة إلى قناة تحقق مخولة وسياسة تفويض وتدقيق. لم يُضف سر عام أو حساب دعم خلفي. لا يشمل التحقق كل توليفة من الحقول والصلاحيات أو كل أزرار التصدير والطباعة.</li>
+</ul></section>
+<details id="files"><summary>الملفات والتفاصيل التقنية</summary>
+<p>مقارنة الرصيد من <code>customerAccounts.current_balance</code> مع مجموع المدين ناقص الدائن وآخر قيد في <code>customerLedger</code> للعملاء التجريبيين ذوي الافتتاح المسجل كقيد. رُبطت الحركات بالمستندات، وقورنت <code>WarehouseStocks</code> مع <code>StockMovements</code>. بقيت قيود الاختبار لأغراض المراجعة، ومنها سجلات محاولات سابقة كشفت العيوب. لم تُصفّر الجداول.</p>
+<pre>Backend/handlers/
+  input.go, financial_security.go, casherSales_handler.go
+  sales_lists_handler.go, sales_list_manage_handler.go
+  receipt_voucher_handler.go, customer_handler.go, customer_statement_handler.go
+  debt_report_handler.go, profit_report_handler.go, item_handler.go
+  warehouse_handler.go, warehouse_stock_count_handler.go
+  category_handler.go, supplier_handler.go, unit_handler.go
+  user_handler.go, permission_handler.go
+Backend/models/item.go
+Backend/routes/{routes.go,security.go,security_integration_test.go,qa_integration_test.go}
+Backend/migrations/{manager.go,qa_upgrade_test.go}
+Backend/migrations/sql/{003_sale_unit_cost.sql,004_item_notes_unicode.sql}
+Backend/tests/qa_reconcile.sql
+Frontend/src/api/client.js
+Frontend/src/pages/
+  constants/{PasswordButton.jsx,header.jsx,navigation.js,sidebar.jsx,pageRefresh.js}
+  customer/{AccountStatemen.jsx,statement.js,StatementDocument.jsx,CustomersPage.jsx}
+  items/addItemsPage.jsx, home/home.jsx, pos/casher_pos.jsx
+  pos/PosModals/CustomerSelectModal.jsx, users/users.jsx
+  categories/CategoriesPage.jsx, suppliers/Suppliers.jsx, unit/Unit.jsx
+  warehouses/WarehousesPage.jsx, report/DebtReportPage.jsx
+Frontend/tests/{setup.electron.cjs,pos.live.cjs,statement.test.cjs,qa-package.cjs}</pre>
+<p>نجح <code>go vet</code> وVite وElectron Builder والتحقق من الحزمة. كان عدد أخطاء lint صفراً. لم يُضمّن التقرير ولا ملفات الاختبار في التطبيق. قبل تعميم الإصدار، يتطلب الخادم المركزي ترحيلاً مصرحاً به ونسخة احتياطية وفق آلية المشروع.</p>
+<pre>Frontend/release/Axon-POS-Setup-1.0.13.exe
+SHA-256  5B5E90AAC8C41695951CB6FDFC12671C9226C8AD119A26B4761E927097F59C8F</pre></details>
+<details><summary>إعادة التشغيل محلياً من PowerShell</summary><p>الأوامر التالية تخص خادم SQL المحلي التجريبي حصراً وتتطلب صلاحيات تجهيز واستعادة قواعد مؤقتة. ينشئ التشغيل سجلات اختبار جديدة ويطبّق الترحيلات المعلّقة عند تفعيل خيار الترقية. تتطلب تجربة الاستعادة نسخة QA موثقة من ترقية سابقة إذا كان المخطط محدثاً أصلاً. يتطلب اختبار الحزمة وجود بناء محلي.</p>
+<pre>Set-Location Frontend
+npm.cmd test
+npm.cmd run build
+foreach ($suite in 'security','schema','setup','labels','sales-print') {
+  node "tests/$suite.electron.cjs"
+}
+Set-Location ../Backend
+$env:AXON_TEST_RESTORE=$null
+$env:AXON_SECURITY_TEST='1'
+$env:AXON_QA='CasherDB_QA'
+$env:AXON_QA_UI='1'
+$env:AXON_QA_UPGRADE='CasherDB_QA'
+go test -p 1 -count=1 -timeout 180s ./...
+go vet ./...
+sqlcmd -S '127.0.0.1,1433' -E -C -b -d CasherDB_QA -i tests/qa_reconcile.sql -f 65001
+Set-Location ../Frontend
+npm.cmd run electron:build
+node tests/qa-package.cjs</pre></details>
+</main>
+<script>
+const rows = [...document.querySelectorAll('#issues tbody tr')];
+const menus = [...document.querySelectorAll('select')];
+function filter() {
+  let shown = 0;
+  for (const row of rows) {
+    row.hidden = !menus.every(menu => !menu.value || row.dataset[menu.id] === menu.value);
+    if (!row.hidden) shown++;
+  }
+  document.querySelector('output').textContent = 'المعروض ' + shown + ' من ' + rows.length;
+}
+menus.forEach(menu => menu.addEventListener('change', filter));
+document.querySelector('#reset').onclick = () => { menus.forEach(menu => { menu.value = ''; }); filter(); };
+filter();
+</script></html>

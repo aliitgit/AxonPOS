@@ -116,6 +116,9 @@ export const DEFAULT_APPEARANCE = {
 
 export const FONT_FAMILIES = {
   'Cairo, Tahoma, sans-serif': 'Cairo',
+  'Tajawal, Tahoma, sans-serif': 'Tajawal',
+  'IBM Plex Sans Arabic, Tahoma, sans-serif': 'IBM Plex Sans Arabic',
+  'Noto Sans Arabic, Tahoma, sans-serif': 'Noto Sans Arabic',
   'Tahoma, sans-serif': 'Tahoma',
   'Arial, sans-serif': 'Arial',
 };

@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800;900&display=swap');
+@import './fonts.css';
 @import './pages/constants/pageTheme.css';
 /* تطبيق الخط العربي على كل عناصر التطبيق */
 * {

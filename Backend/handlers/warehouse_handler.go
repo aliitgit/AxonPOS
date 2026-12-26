@@ -1,53 +1,22 @@
 package handlers
 
 import (
+	"casher/models"
 	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
-	"casher/models"
-	"log"
 )
 
-
-
 // GetWarehousesHandler جلب المخازن بناءً على صلاحيات المستخدم
-
 
 // GetWarehousesHandler جلب المخازن بناءً على صلاحيات المستخدم
 func GetWarehousesHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		
-		// 1. فحص وفحص ما يرسله الـ Middleware تماماً في الـ Context
-		rawUser := r.Context().Value("user_id")
-		rawRole := r.Context().Value("role_id")
-		
-		// 🔍 اطبع هذه الجملة في تيرمنال الـ Go لمعرفة ما يتم استقباله
-		// log.Printf("🔍 [DEBUG] Context -> user_id: %v (Type: %T) | role_id: %v (Type: %T)", rawUser, rawUser, rawRole, rawRole)
 
-		var userID int
-		if rawUser != nil {
-			switch v := rawUser.(type) {
-			case int:
-				userID = v
-			case float64:
-				userID = int(v)
-			case int64:
-				userID = int(v)
-			}
-		}
-
-		var roleID int = 0 // 👈 اجعل القيمة الافتراضية 0 (وليس 1) لتفادي اعتبار الجميع مدراء بالخطأ
-		if rawRole != nil {
-			switch v := rawRole.(type) {
-			case int:
-				roleID = v
-			case float64:
-				roleID = int(v)
-			case int64:
-				roleID = int(v)
-			}
-		}
+		userID, _ := r.Context().Value("user_id").(int)
+		roleID, _ := r.Context().Value("role_id").(int)
 
 		var query string
 		var rows *sql.Rows
@@ -62,7 +31,7 @@ func GetWarehousesHandler(db *sql.DB) http.HandlerFunc {
 				WHERE is_deleted = 0 
 				ORDER BY is_main DESC, id DESC
 			`
-			rows, err = db.Query(query)
+			rows, err = db.QueryContext(r.Context(), query)
 		} else {
 			// إذا لم يكن مديراً (مستخدم عادي أو كاشير)، جلب المخازن المصرح له بها فقط عبر جدول UserWarehouses
 			query = `
@@ -72,12 +41,12 @@ func GetWarehousesHandler(db *sql.DB) http.HandlerFunc {
 				WHERE w.is_deleted = 0 AND w.is_active = 1 AND uw.user_id = @p1
 				ORDER BY w.is_main DESC, id DESC
 			`
-			rows, err = db.Query(query, userID)
+			rows, err = db.QueryContext(r.Context(), query, userID)
 		}
 
 		if err != nil {
-			log.Printf("❌ Database Error in GetWarehouses: %v", err)
-			http.Error(w, "فشل في جلب المخازن من قاعدة البيانات: "+err.Error(), http.StatusInternalServerError)
+			log.Printf("❌ Database Error in GetWarehouses: %T", err)
+			http.Error(w, "فشل في جلب المخازن من قاعدة البيانات", http.StatusInternalServerError)
 			return
 		}
 		defer rows.Close()
@@ -105,10 +74,18 @@ func GetWarehousesHandler(db *sql.DB) http.HandlerFunc {
 				return
 			}
 
-			if codeNull.Valid { wh.Code = &codeNull.String }
-			if addressNull.Valid { wh.Address = &addressNull.String }
-			if phoneNull.Valid { wh.Phone = &phoneNull.String }
-			if managerNull.Valid { wh.ManagerName = &managerNull.String }
+			if codeNull.Valid {
+				wh.Code = &codeNull.String
+			}
+			if addressNull.Valid {
+				wh.Address = &addressNull.String
+			}
+			if phoneNull.Valid {
+				wh.Phone = &phoneNull.String
+			}
+			if managerNull.Valid {
+				wh.ManagerName = &managerNull.String
+			}
 
 			warehouses = append(warehouses, wh)
 		}
@@ -121,6 +98,7 @@ func GetWarehousesHandler(db *sql.DB) http.HandlerFunc {
 		})
 	}
 }
+
 // CreateWarehouseHandler إضافة مخزن جديد
 func CreateWarehouseHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -139,14 +117,26 @@ func CreateWarehouseHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if req.Name == "" {
-			http.Error(w, "اسم المخزن مطلوب", http.StatusBadRequest)
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Phone, 50, "رقم الهاتف") || !optionalText(w, req.Address, 255, "العنوان") || !optionalText(w, req.Code, 50, "رمز المخزن") || !optionalText(w, req.ManagerName, 100, "اسم المسؤول") {
 			return
 		}
 
 		// إذا تم تعيين هذا المخزن كـ رئيسي (is_main = true)، يمكننا اختيارياً إلغاء تفعيل الـ is_main من المخازن الأخرى
+		tx, err := db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer tx.Rollback()
 		if req.IsMain {
-			_, _ = db.Exec("UPDATE Warehouses SET is_main = 0")
+			if !admin(r) {
+				forbidWarehouse(w)
+				return
+			}
+			if _, err = tx.Exec("UPDATE Warehouses SET is_main=0"); err != nil {
+				w.WriteHeader(500)
+				return
+			}
 		}
 
 		query := `
@@ -157,13 +147,17 @@ func CreateWarehouseHandler(db *sql.DB) http.HandlerFunc {
 
 		var newID int
 		var createdAt string
-		err := db.QueryRow(query, req.Name, req.Code, req.Address, req.Phone, req.ManagerName, req.IsMain, req.IsActive).Scan(&newID, &createdAt)
+		err = tx.QueryRow(query, req.Name, req.Code, req.Address, req.Phone, req.ManagerName, req.IsMain, req.IsActive).Scan(&newID, &createdAt)
 		if err != nil {
-			http.Error(w, "فشل في حفظ المخزن: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حفظ المخزن", http.StatusInternalServerError)
 			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")
+		if tx.Commit() != nil {
+			w.WriteHeader(500)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success": true,
@@ -202,9 +196,25 @@ func UpdateWarehouseHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "بيانات الطلب غير صالحة", http.StatusBadRequest)
 			return
 		}
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Phone, 50, "رقم الهاتف") || !optionalText(w, req.Address, 255, "العنوان") || !optionalText(w, req.Code, 50, "رمز المخزن") || !optionalText(w, req.ManagerName, 100, "اسم المسؤول") {
+			return
+		}
 
+		tx, err := db.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelSerializable})
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		defer tx.Rollback()
 		if req.IsMain {
-			_, _ = db.Exec("UPDATE Warehouses SET is_main = 0")
+			if !admin(r) {
+				forbidWarehouse(w)
+				return
+			}
+			if _, err = tx.Exec("UPDATE Warehouses SET is_main=0"); err != nil {
+				w.WriteHeader(500)
+				return
+			}
 		}
 
 		query := `
@@ -213,9 +223,21 @@ func UpdateWarehouseHandler(db *sql.DB) http.HandlerFunc {
 			WHERE id = @p8 AND is_deleted = 0
 		`
 
-		_, err = db.Exec(query, req.Name, req.Code, req.Address, req.Phone, req.ManagerName, req.IsMain, req.IsActive, id)
+		if !hasWarehouseAccess(r, id) {
+			forbidWarehouse(w)
+			return
+		}
+		result, err := tx.Exec(query, req.Name, req.Code, req.Address, req.Phone, req.ManagerName, req.IsMain, req.IsActive, id)
 		if err != nil {
-			http.Error(w, "فشل في تحديث المخزن: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في تحديث المخزن", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n != 1 {
+			saleJSONError(w, 404, "المخزن غير موجود")
+			return
+		}
+		if tx.Commit() != nil {
+			w.WriteHeader(500)
 			return
 		}
 
@@ -242,11 +264,19 @@ func DeleteWarehouseHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		query := `UPDATE Warehouses SET is_deleted = 1 WHERE id = @p1`
+		if !hasWarehouseAccess(r, id) {
+			forbidWarehouse(w)
+			return
+		}
+		query := `UPDATE Warehouses SET is_deleted = 1 WHERE id = @p1 AND is_deleted=0`
 
-		_, err = db.Exec(query, id)
+		result, err := db.ExecContext(r.Context(), query, id)
 		if err != nil {
-			http.Error(w, "فشل في حذف المخزن: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حذف المخزن", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			saleJSONError(w, 404, "السجل غير موجود أو محذوف")
 			return
 		}
 

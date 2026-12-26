@@ -3,51 +3,16 @@ package routes
 import (
 	"casher/handlers"
 	"casher/services"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type ctxKey string
 
 const claimsKey ctxKey = "claims"
-
-// requireAuth: يحمي أي مسار — يتحقق من ترويسة Authorization: Bearer <JWT>
-// requireAuth: يحمي أي مسار — يتحقق من ترويسة Authorization: Bearer <JWT>
-func requireAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		tokenStr, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || tokenStr == "" {
-			writeUnauthorized(w, "يرجى تسجيل الدخول أولاً")
-			return
-		}
-
-		claims, err := services.ParseToken(tokenStr)
-		if err != nil {
-			writeUnauthorized(w, err.Error())
-			return
-		}
-
-		// تخزين الـ claims بالكامل
-		// تخزين الـ claims بالكامل
-		ctx := context.WithValue(r.Context(), claimsKey, claims)
-
-		// 🔥 إضافة user_id و role_id و warehouse_ids مباشرة للـ Context
-		ctx = context.WithValue(ctx, "user_id", claims.UserID)
-		ctx = context.WithValue(ctx, "role_id", claims.RoleID)
-		ctx = context.WithValue(ctx, "warehouse_ids", claims.WarehouseIDs)
-
-		next(w, r.WithContext(ctx))
-	}
-}
-
-func writeUnauthorized(w http.ResponseWriter, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
-	json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": message})
-}
 
 // SetupRoutes يُرجع http.Handler يضم كل مسارات النظام
 func SetupRoutes(db *sql.DB) http.Handler {
@@ -56,20 +21,26 @@ func SetupRoutes(db *sql.DB) http.Handler {
 	// تهيئة هاندلر المستخدمين للتعامل مع الـ CRUD
 	userHandler := handlers.NewUserHandler(db)
 
-	// 1. مسار تجريبي للتأكد من عمل السيرفر
-	mux.HandleFunc("GET /api/v1/test", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status": "success", "message": "أهلاً بك، السيرفر يعمل ومتصل بنجاح!"}`))
-	})
+	requireAuth := func(next http.HandlerFunc) http.HandlerFunc { return guard(db, next) }
+	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) { handlers.LoginHandler(db, w, r) })
+	var changes limiter
+	mux.HandleFunc("/api/me/password", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		claims := r.Context().Value(claimsKey).(*services.Claims)
+		if !changes.allow(claims.Username, time.Now()) {
+			reject(w, 429, "محاولات كثيرة. أعد المحاولة بعد دقيقة")
+			return
+		}
+		userHandler.ChangeOwnPassword(w, r)
+	}))
+	mux.HandleFunc("/api/logout", requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		claims := r.Context().Value(claimsKey).(*services.Claims)
+		if _, err := db.ExecContext(r.Context(), "DELETE FROM dbo.AxonSessions WHERE session_id=@p1 AND user_id=@p2", claims.ID, claims.UserID); err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		w.WriteHeader(204)
+	}))
 
-	// 2. مسار تجريبي لجلب البيانات من الجدول
-	mux.HandleFunc("GET /api/v1/test-db", handlers.GetTestMessage(db))
-
-	// 3. مسار تسجيل الدخول (محدد بطريقة POST حصراً) — مفتوح بدون توكن
-	mux.HandleFunc("POST /api/login", handlers.LoginHandler)
-
-	// 4. مسار محمي بالتوكن — لجلب بيانات المستخدم الحالي الجالس على الجلسة
 	// 4. مسار محمي بالتوكن — لجلب بيانات المستخدم الحالي من الـ Claims مباشرة
 	mux.HandleFunc("GET /api/me", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		claims, _ := r.Context().Value(claimsKey).(*services.Claims)
@@ -287,10 +258,8 @@ func SetupRoutes(db *sql.DB) http.Handler {
 				return
 			}
 			q := r.URL.Query()
-			if q.Get("id") == "" {
-				q.Set("id", parts[0])
-				r.URL.RawQuery = q.Encode()
-			}
+			q.Set("id", parts[0])
+			r.URL.RawQuery = q.Encode()
 			handlers.UpdateCustomerBalanceHandler(db)(w, r)
 			return
 		}
@@ -465,9 +434,6 @@ func SetupRoutes(db *sql.DB) http.Handler {
 		handlers.GetUserCashboxReportHandler(db)(w, r)
 	}))
 
-
-
-
 	//////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 	// ------------------ Sales Lists Routes ------------------
@@ -522,8 +488,6 @@ func SetupRoutes(db *sql.DB) http.Handler {
 
 	/////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-
-
 	// ------------------ System Settings Routes ------------------
 	mux.HandleFunc("/api/settings", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -535,40 +499,11 @@ func SetupRoutes(db *sql.DB) http.Handler {
 			http.Error(w, "طريقة غير مسموحة", http.StatusMethodNotAllowed)
 		}
 	}))
+	mux.HandleFunc("/api/settings/setup", requireAuth(handlers.SetupSettings(db)))
 	mux.HandleFunc("/api/settings/appearance", requireAuth(handlers.UpdateSystemAppearanceHandler(db)))
 	mux.HandleFunc("/api/settings/pick-folder", requireAuth(handlers.PickBackupFolderHandler()))
 	mux.HandleFunc("/api/settings/backup-now", requireAuth(handlers.BackupNowHandler(db)))
 	mux.HandleFunc("/api/health", handlers.HealthHandler(db))
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-	// 6. إرجاع الـ Mux مغلفاً بـ CORS (يجب أن يكون في نهاية الدالة تماماً لتفعيل كل المسارات أعلاه)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		mux.ServeHTTP(w, r)
-	})
+	return secure(mux)
 }

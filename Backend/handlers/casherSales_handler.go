@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const moneyEpsilon = 0.0001
+const moneyEpsilon = 0.00005
 const movementSaleDelete = "SALE_EDIT"
 
 type SaleItemRequest struct {
@@ -56,7 +56,7 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 
 		var req CreateSaleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			fail(http.StatusBadRequest, "بيانات الطلب غير صالحة: "+err.Error())
+			fail(http.StatusBadRequest, "بيانات الطلب غير صالحة")
 			return
 		}
 
@@ -73,8 +73,18 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		for _, line := range req.Items {
+			if line.WarehouseID != 0 && line.WarehouseID != req.WarehouseID {
+				fail(400, "اختر مواد من مخزن الفاتورة فقط")
+				return
+			}
+		}
 		parsedDate, err := time.Parse("2006-01-02", req.InvoiceDate)
 		if err != nil {
+			if req.InvoiceDate != "" {
+				fail(400, "تاريخ الفاتورة غير صالح")
+				return
+			}
 			parsedDate = time.Now()
 		}
 
@@ -91,6 +101,28 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
+		if !saleNotesAllowed(req.Notes) {
+			fail(400, "ملاحظات غير صالحة")
+			return
+		}
+		if !checkSale(w, r, tx, req.Items, req.WarehouseID, req.DiscountTotal, req.AmountReceived) {
+			return
+		}
+		subtotal, total, valid := calculateSale(req.Items, req.DiscountTotal, false)
+		if !valid || math.Abs(req.TotalAmount-total) > 0.011 || math.Abs(req.Subtotal-subtotal) > 0.011 {
+			fail(400, "إجمالي الفاتورة لا يطابق حساب الأسطر")
+			return
+		}
+		req.Subtotal, req.TotalAmount = subtotal, total
+		switch req.PaymentMethod {
+		case "", "cash", "network", "visa":
+		default:
+			fail(400, "طريقة الدفع غير صالحة")
+			return
+		}
 
 		// 1. توليد أو التحقق من رقم الفاتورة
 		invoiceNumber := strings.TrimSpace(req.InvoiceNumber)
@@ -101,14 +133,14 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 				FROM casherSales WITH (UPDLOCK, HOLDLOCK)
 			`).Scan(&nextNum)
 			if err != nil {
-				log.Printf("CreateSale: next invoice number error: %v", err)
+				log.Printf("CreateSale: next invoice number error: %T", err)
 				fail(http.StatusInternalServerError, "فشل توليد رقم الفاتورة التسلسلي.")
 				return
 			}
 			invoiceNumber = strconv.FormatInt(nextNum, 10)
 		}
 
-		if len(invoiceNumber) > 50 {
+		if !fits(invoiceNumber, 50) {
 			fail(http.StatusBadRequest, "رقم الفاتورة يجب ألا يتجاوز 50 حرفاً.")
 			return
 		}
@@ -136,7 +168,7 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 				fail(http.StatusBadRequest, "الزبون المحدد غير موجود.")
 				return
 			}
-			log.Printf("CreateSale: resolve customer error: %v", err)
+			log.Printf("CreateSale: resolve customer error: %T", err)
 			fail(http.StatusInternalServerError, "فشل التحقق من حساب الزبون.")
 			return
 		}
@@ -176,8 +208,8 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 			cashierID,
 		).Scan(&saleID)
 		if err != nil {
-			log.Printf("CreateSale: header insert error: %v", err)
-			fail(http.StatusInternalServerError, "فشل حفظ رأس الفاتورة: "+err.Error())
+			log.Printf("CreateSale: header insert error: %T", err)
+			fail(http.StatusInternalServerError, "فشل حفظ رأس الفاتورة")
 			return
 		}
 
@@ -209,13 +241,13 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 				return
 			}
 
-			baseQuantityChange := itemReq.Quantity * factor
+			baseQuantityChange := round4(itemReq.Quantity * factor)
 
 			_, err = tx.Exec(`
 				INSERT INTO casherSaleItems (
 					sale_id, item_id, packaging_id, quantity, unit_price, discount,
-					line_total, notes, is_deleted, packaging_factor
-				) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9)`,
+					line_total, notes, is_deleted, packaging_factor, unit_cost_at_sale
+				) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9, (SELECT COALESCE(NULLIF(cost_price,0),purchase_price,0) FROM dbo.item_packagings WHERE id=@p3 AND item_id=@p2))`,
 				saleID, itemReq.ItemID, itemReq.PackagingID, itemReq.Quantity,
 				itemReq.UnitPrice, itemReq.Discount, itemReq.LineTotal, itemReq.Notes, factor,
 			)
@@ -274,7 +306,7 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 				note,
 				cashierID,
 			); err != nil {
-				log.Printf("CreateSale: ledger insert error: %v", err)
+				log.Printf("CreateSale: ledger insert error: %T", err)
 				fail(http.StatusInternalServerError, "فشل تسجيل الحركة في دفتر حساب الزبون.")
 				return
 			}
@@ -283,7 +315,7 @@ func CreateSaleHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		if err := tx.Commit(); err != nil {
-			log.Printf("CreateSale: commit error: %v", err)
+			log.Printf("CreateSale: commit error: %T", err)
 			fail(http.StatusInternalServerError, "فشل اعتماد عملية الحفظ نهائياً.")
 			return
 		}
@@ -323,11 +355,11 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 
 		var req CreateSaleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			fail(http.StatusBadRequest, "بيانات التعديل غير صالحة: "+err.Error())
+			fail(http.StatusBadRequest, "بيانات التعديل غير صالحة")
 			return
 		}
 		req.InvoiceNumber = strings.TrimSpace(req.InvoiceNumber)
-		if req.InvoiceNumber == "" || len(req.InvoiceNumber) > 50 {
+		if req.InvoiceNumber == "" || !fits(req.InvoiceNumber, 50) {
 			fail(http.StatusBadRequest, "رقم الفاتورة مطلوب ويجب ألا يتجاوز 50 حرفاً.")
 			return
 		}
@@ -351,6 +383,9 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
 
 		// 1. قفل رأس الفاتورة وقراءة بياناتها المالية السابقة قبل التعديل
 		var originalWarehouseID int
@@ -361,16 +396,16 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 		err = tx.QueryRow(`
 			SELECT warehouse_id, invoice_number, customer_id,
 			       ISNULL(total_amount, 0), ISNULL(amount_received, 0)
-			FROM casherSales WITH (UPDLOCK, HOLDLOCK)
-			WHERE id = @p1 AND is_deleted = 0`,
-			saleID,
+			FROM casherSales s WITH (UPDLOCK, HOLDLOCK)
+			WHERE s.id = @p1 AND s.is_deleted = 0 AND ISNULL(s.notes,'') NOT LIKE N'[[]SALES_LIST]%'`+saleScope,
+			saleID, scopeUser(r),
 		).Scan(&originalWarehouseID, &oldInvoiceNumber, &oldCustomerID, &oldTotalAmount, &oldAmountReceived)
 		if err == sql.ErrNoRows {
 			fail(http.StatusNotFound, "الفاتورة غير موجودة أو تم حذفها.")
 			return
 		}
 		if err != nil {
-			log.Printf("UpdateSale: lock sale header error: %v", err)
+			log.Printf("UpdateSale: lock sale header error: %T", err)
 			fail(http.StatusInternalServerError, "تعذر قراءة الفاتورة قبل التعديل.")
 			return
 		}
@@ -397,6 +432,18 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 		}
 		if req.WarehouseID == 0 {
 			req.WarehouseID = originalWarehouseID
+		}
+		if !saleNotesAllowed(req.Notes) || !checkSale(w, r, tx, req.Items, req.WarehouseID, req.DiscountTotal, req.AmountReceived) {
+			if !saleNotesAllowed(req.Notes) {
+				fail(400, "ملاحظات غير صالحة")
+			}
+			return
+		}
+		switch req.PaymentMethod {
+		case "", "cash", "network", "visa":
+		default:
+			fail(400, "طريقة الدفع غير صالحة")
+			return
 		}
 		if req.WarehouseID != originalWarehouseID {
 			fail(http.StatusBadRequest, "لا يمكن تغيير مخزن الفاتورة أثناء التعديل.")
@@ -448,9 +495,10 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 				return
 			}
 			if factor <= 0 {
-				factor = 1
+				fail(400, "معامل التعبئة غير صالح")
+				return
 			}
-			oldBaseByItem[itemID] += quantity * factor
+			oldBaseByItem[itemID] += round4(quantity * factor)
 			oldLinesByID[saleItemID] = oldSaleLineInfo{ItemID: itemID, PackagingID: packagingID, Factor: factor}
 			if _, ok := oldPackagingByItem[itemID]; !ok {
 				oldPackagingByItem[itemID] = packagingID
@@ -522,16 +570,16 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 				return
 			}
 
-			gross := item.Quantity * item.UnitPrice
+			gross := round4(item.Quantity * item.UnitPrice)
 			if item.Discount > gross+moneyEpsilon {
 				fail(http.StatusBadRequest, fmt.Sprintf("خصم السطر أكبر من إجماليه في السطر %d.", index+1))
 				return
 			}
 			lineTotal := math.Max(0, gross-item.Discount)
 			itemID := int(item.ItemID)
-			newBaseByItem[itemID] += item.Quantity * factor
+			newBaseByItem[itemID] += round4(item.Quantity * factor)
 			newPackagingByItem[itemID] = int(item.PackagingID)
-			calculatedSubtotal += gross
+			calculatedSubtotal = round4(calculatedSubtotal + gross)
 			calculatedLineDiscount += item.Discount
 			preparedLines = append(preparedLines, preparedSaleLine{
 				SaleItemID: existingSaleItemID, ItemID: item.ItemID, PackagingID: item.PackagingID,
@@ -656,7 +704,8 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 				result, updateErr := tx.Exec(`
 					UPDATE casherSaleItems
 					SET item_id = @p1, packaging_id = @p2, quantity = @p3, unit_price = @p4,
-					    discount = @p5, line_total = @p6, notes = @p7, packaging_factor = @p8
+					    discount = @p5, line_total = @p6, notes = @p7, packaging_factor = @p8,
+ unit_cost_at_sale=CASE WHEN packaging_id=@p2 THEN unit_cost_at_sale ELSE (SELECT COALESCE(NULLIF(cost_price,0),purchase_price,0) FROM dbo.item_packagings WHERE id=@p2 AND item_id=@p1) END
 					WHERE id = @p9 AND sale_id = @p10 AND is_deleted = 0`,
 					line.ItemID, line.PackagingID, line.Quantity, line.UnitPrice,
 					line.Discount, line.LineTotal, line.Notes, line.Factor, line.SaleItemID, saleID,
@@ -676,10 +725,10 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 				err = tx.QueryRow(`
 					INSERT INTO casherSaleItems (
 						sale_id, item_id, packaging_id, quantity, unit_price,
-						discount, line_total, notes, is_deleted, packaging_factor
+						discount, line_total, notes, is_deleted, packaging_factor, unit_cost_at_sale
 					)
 					OUTPUT INSERTED.id
-					VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9)`,
+					VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9, (SELECT COALESCE(NULLIF(cost_price,0),purchase_price,0) FROM dbo.item_packagings WHERE id=@p3 AND item_id=@p2))`,
 					saleID, line.ItemID, line.PackagingID, line.Quantity,
 					line.UnitPrice, line.Discount, line.LineTotal, line.Notes, line.Factor,
 				).Scan(&savedLineID)
@@ -802,7 +851,7 @@ func UpdateSaleHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		if err := tx.Commit(); err != nil {
-			log.Printf("UpdateSale: commit error: %v", err)
+			log.Printf("UpdateSale: commit error: %T", err)
 			fail(http.StatusInternalServerError, "فشل اعتماد تعديلات الفاتورة.")
 			return
 		}
@@ -858,6 +907,9 @@ func DeleteSaleHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
 
 		var headerWarehouse sql.NullInt64
 		var invoiceNumber string
@@ -867,8 +919,8 @@ func DeleteSaleHandler(db *sql.DB) http.HandlerFunc {
 		err = tx.QueryRow(`
 			SELECT warehouse_id, invoice_number, customer_id,
 			       ISNULL(total_amount, 0), ISNULL(amount_received, 0)
-			FROM casherSales WITH (UPDLOCK, HOLDLOCK)
-			WHERE id = @p1 AND is_deleted = 0`, saleID,
+			FROM casherSales s WITH (UPDLOCK, HOLDLOCK)
+			WHERE s.id = @p1 AND s.is_deleted = 0 AND ISNULL(s.notes,'') NOT LIKE N'[[]SALES_LIST]%'`+saleScope, saleID, scopeUser(r),
 		).Scan(&headerWarehouse, &invoiceNumber, &customerID, &totalAmount, &amountReceived)
 		if err == sql.ErrNoRows {
 			fail(http.StatusNotFound, "الفاتورة غير موجودة أو تم حذفها مسبقاً.")
@@ -908,7 +960,7 @@ func DeleteSaleHandler(db *sql.DB) http.HandlerFunc {
 		var lines []returnLine
 		rows, err := tx.Query(`
 			SELECT si.item_id, MIN(si.packaging_id),
-			       SUM(si.quantity * ISNULL(NULLIF(si.packaging_factor, 0), ISNULL(p.factor, 1)))
+			       SUM(ROUND(si.quantity * ISNULL(NULLIF(si.packaging_factor, 0), ISNULL(p.factor, 1)),4))
 			FROM casherSaleItems si
 			LEFT JOIN item_packagings p ON p.id = si.packaging_id AND p.item_id = si.item_id
 			WHERE si.sale_id = @p1 AND si.is_deleted = 0
@@ -983,12 +1035,16 @@ func DeleteSaleHandler(db *sql.DB) http.HandlerFunc {
 			if permCustomer != nil {
 				// نحسب الأثر الفعلي المسجل في الدفتر لهذه الفاتورة لضمان الدقة حتى لو سُدد أكثر من قيمتها
 				var netDebit, netCredit float64
-				_ = tx.QueryRow(`
+				err = tx.QueryRow(`
 					SELECT ISNULL(SUM(debit), 0), ISNULL(SUM(credit), 0)
 					FROM dbo.customerLedger WITH (UPDLOCK, HOLDLOCK)
 					WHERE sale_id = @p1 AND customer_id = @p2`,
 					saleID, permCustomer.ID,
 				).Scan(&netDebit, &netCredit)
+				if err != nil {
+					fail(500, "تعذر التحقق من حساب الفاتورة")
+					return
+				}
 
 				// في حال لم تُوجد قيود سابقة لسبب تاريخي، نعود لقيم رأس الفاتورة
 				if netDebit == 0 && netCredit == 0 {
@@ -1066,7 +1122,7 @@ func getActivePermanentCustomer(tx *sql.Tx, customerID *int) (*permanentCustomer
 		WHERE id = @p1 AND is_deleted = 0`,
 		*customerID,
 	).Scan(&info.ID, &info.Name, &info.IsPermanent)
-	if err == sql.ErrNoRows || !info.IsPermanent {
+	if err == sql.ErrNoRows || err == nil && !info.IsPermanent {
 		return nil, nil
 	}
 	if err != nil {
@@ -1183,7 +1239,8 @@ func appendLedgerEntry(
 	}
 
 	balanceBefore := acc.Balance
-	balanceAfter := balanceBefore + debit - credit
+	debit, credit = round4(debit), round4(credit)
+	balanceAfter := round4(balanceBefore + debit - credit)
 
 	var saleIDArg interface{}
 	if saleID != nil && *saleID > 0 {

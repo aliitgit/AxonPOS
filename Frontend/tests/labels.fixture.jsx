@@ -1,7 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from '../src/pages/constants/ThemeContext';
-import LicenseGate from '../src/licensing/LicenseGate';
 import { UpdateProvider } from '../src/updates/UpdateProvider';
 import Home from '../src/pages/home/home';
 import { printingService } from '../src/services/printingService';
@@ -56,7 +55,7 @@ const line = {
   packagings: [],
 };
 localStorage.setItem(
-  'matri-pos-active-tabs-v1',
+  'matri-pos-active-tabs-v1:7',
   JSON.stringify([
     {
       id: 1,
@@ -103,7 +102,7 @@ printingService.label = (action, job) => {
   logs.jobs.push({ action, ...job });
   return label(action, job);
 };
-sessionStorage.setItem('casher-user', JSON.stringify({ role_id: 1 }));
+sessionStorage.setItem('casher-user', JSON.stringify({ id: 7, role_id: 1 }));
 sessionStorage.setItem(
   'sales_lists_tab_state_v1:sales',
   JSON.stringify({ selectedWarehouseId: '1', lines: [line] }),
@@ -127,9 +126,7 @@ createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ThemeProvider>
       <UpdateProvider>
-        <LicenseGate>
-          <Home />
-        </LicenseGate>
+        <Home />
       </UpdateProvider>
     </ThemeProvider>
   </React.StrictMode>,

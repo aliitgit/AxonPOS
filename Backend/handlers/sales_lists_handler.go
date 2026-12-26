@@ -70,7 +70,7 @@ func CreateSalesListHandler(db *sql.DB) http.HandlerFunc {
 
 		var req CreateSalesListRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			fail(http.StatusBadRequest, "بيانات قائمة البيع غير صالحة: "+err.Error())
+			fail(http.StatusBadRequest, "بيانات قائمة البيع غير صالحة")
 			return
 		}
 
@@ -78,22 +78,22 @@ func CreateSalesListHandler(db *sql.DB) http.HandlerFunc {
 			fail(http.StatusBadRequest, "قائمة البيع فارغة ولا تحتوي على مواد.")
 			return
 		}
-// استبدل شرط if req.WarehouseID <= 0 بهذا:
-for idx, itemReq := range req.Items {
-	whID := itemReq.WarehouseID
-	if whID <= 0 {
-		whID = req.WarehouseID
-	}
-	if whID <= 0 {
-		fail(http.StatusBadRequest, fmt.Sprintf("المخزن غير محدد للمادة في السطر رقم %d.", idx+1))
-		return
-	}
-}
+		// استبدل شرط if req.WarehouseID <= 0 بهذا:
+		for idx, itemReq := range req.Items {
+			whID := itemReq.WarehouseID
+			if whID <= 0 {
+				whID = req.WarehouseID
+			}
+			if whID <= 0 {
+				fail(http.StatusBadRequest, fmt.Sprintf("المخزن غير محدد للمادة في السطر رقم %d.", idx+1))
+				return
+			}
+		}
 
-var headerWarehouseID interface{} = nil
-if req.WarehouseID > 0 {
-	headerWarehouseID = req.WarehouseID
-}
+		var headerWarehouseID interface{} = nil
+		if req.WarehouseID > 0 {
+			headerWarehouseID = req.WarehouseID
+		}
 		if req.TotalAmount < 0 || req.AmountReceived < 0 || req.DiscountTotal < 0 {
 			fail(http.StatusBadRequest, "المبالغ والخصومات يجب ألا تكون سالبة.")
 			return
@@ -101,6 +101,10 @@ if req.WarehouseID > 0 {
 
 		parsedDate, err := time.Parse("2006-01-02", req.InvoiceDate)
 		if err != nil {
+			if req.InvoiceDate != "" {
+				fail(400, "تاريخ الفاتورة غير صالح")
+				return
+			}
 			parsedDate = time.Now()
 		}
 
@@ -117,6 +121,20 @@ if req.WarehouseID > 0 {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
+
+		if !checkSale(w, r, tx, req.Items, req.WarehouseID, req.DiscountTotal, req.AmountReceived) {
+			return
+		}
+		subtotal, total, valid := calculateSale(req.Items, req.DiscountTotal, true)
+		if !valid || math.Abs(req.TotalAmount-total) > 0.011 || math.Abs(req.Subtotal-subtotal) > 0.011 {
+			fail(400, "إجمالي الفاتورة لا يطابق حساب الأسطر")
+			return
+		}
+		req.Subtotal, req.TotalAmount = subtotal, total
+		req.PaymentMethod = slmPaymentMethod(total, req.AmountReceived)
 
 		// 1. توليد أو التحقق من رقم القائمة
 		invoiceNumber := strings.TrimSpace(req.InvoiceNumber)
@@ -127,14 +145,14 @@ if req.WarehouseID > 0 {
 				FROM casherSales WITH (UPDLOCK, HOLDLOCK)
 			`).Scan(&nextNum)
 			if err != nil {
-				log.Printf("CreateSalesList: next invoice number error: %v", err)
+				log.Printf("CreateSalesList: next invoice number error: %T", err)
 				fail(http.StatusInternalServerError, "فشل توليد رقم القائمة التسلسلي.")
 				return
 			}
 			invoiceNumber = strconv.FormatInt(nextNum, 10)
 		}
 
-		if len(invoiceNumber) > 50 {
+		if !fits(invoiceNumber, 50) {
 			fail(http.StatusBadRequest, "رقم القائمة يجب ألا يتجاوز 50 حرفاً.")
 			return
 		}
@@ -162,7 +180,7 @@ if req.WarehouseID > 0 {
 				fail(http.StatusBadRequest, "الزبون المحدد غير موجود.")
 				return
 			}
-			log.Printf("CreateSalesList: resolve customer error: %v", err)
+			log.Printf("CreateSalesList: resolve customer error: %T", err)
 			fail(http.StatusInternalServerError, "فشل التحقق من حساب الزبون.")
 			return
 		}
@@ -200,6 +218,10 @@ if req.WarehouseID > 0 {
 			notesToSave,
 			cashierID,
 		).Scan(&saleID)
+		if err != nil {
+			fail(500, "تعذر حفظ رأس قائمة البيع")
+			return
+		}
 
 		// 4. حفظ مواد القائمة وخصم المخزون وتسجيل حركة المخزن
 		for _, itemReq := range req.Items {
@@ -225,20 +247,18 @@ if req.WarehouseID > 0 {
 				return
 			}
 			if factor <= 0 {
-				factor = 1
+				fail(400, "معامل التعبئة غير صالح")
+				return
 			}
 
-			baseQuantityChange := itemReq.Quantity * factor
+			baseQuantityChange := round4(itemReq.Quantity * factor)
 			lineTotal := itemReq.LineTotal
-			if lineTotal == 0 && itemReq.UnitPrice > 0 {
-				lineTotal = math.Max(0, itemReq.Quantity*itemReq.UnitPrice-itemReq.Discount)
-			}
 
 			_, err = tx.Exec(`
 				INSERT INTO casherSaleItems (
 					sale_id, item_id, packaging_id, quantity, unit_price, discount,
-					line_total, notes, is_deleted, packaging_factor
-				) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9)`,
+					line_total, notes, is_deleted, packaging_factor, unit_cost_at_sale
+				) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9, (SELECT COALESCE(NULLIF(cost_price,0),purchase_price,0) FROM dbo.item_packagings WHERE id=@p3 AND item_id=@p2))`,
 				saleID, itemReq.ItemID, itemReq.PackagingID, itemReq.Quantity,
 				itemReq.UnitPrice, itemReq.Discount, lineTotal, itemReq.Notes, factor,
 			)
@@ -247,21 +267,21 @@ if req.WarehouseID > 0 {
 				return
 			}
 
-var newBalance float64
-err = tx.QueryRow(`
+			var newBalance float64
+			err = tx.QueryRow(`
 	UPDATE WarehouseStocks
 	SET current_quantity = current_quantity - @p1, updated_at = GETDATE()
 	OUTPUT INSERTED.current_quantity
 	WHERE warehouse_id = @p2 AND item_id = @p3`,
-	baseQuantityChange, warehouseID, itemReq.ItemID,
-).Scan(&newBalance)
-if err == sql.ErrNoRows {
-	fail(http.StatusBadRequest, fmt.Sprintf("المادة غير مرتبطة بهذا المخزن: %d", itemReq.ItemID))
-	return
-} else if err != nil {
-	fail(http.StatusInternalServerError, "فشل تحديث رصيد المخزن.")
-	return
-}
+				baseQuantityChange, warehouseID, itemReq.ItemID,
+			).Scan(&newBalance)
+			if err == sql.ErrNoRows {
+				fail(http.StatusBadRequest, fmt.Sprintf("المادة غير مرتبطة بهذا المخزن: %d", itemReq.ItemID))
+				return
+			} else if err != nil {
+				fail(http.StatusInternalServerError, "فشل تحديث رصيد المخزن.")
+				return
+			}
 
 			_, err = tx.Exec(`
 				INSERT INTO StockMovements (
@@ -297,7 +317,7 @@ if err == sql.ErrNoRows {
 				note,
 				cashierID,
 			); err != nil {
-				log.Printf("CreateSalesList: ledger error: %v", err)
+				log.Printf("CreateSalesList: ledger error: %T", err)
 				fail(http.StatusInternalServerError, "فشل تسجيل الحركة في دفتر حساب الزبون.")
 				return
 			}
@@ -306,7 +326,7 @@ if err == sql.ErrNoRows {
 		}
 
 		if err := tx.Commit(); err != nil {
-			log.Printf("CreateSalesList: commit error: %v", err)
+			log.Printf("CreateSalesList: commit error: %T", err)
 			fail(http.StatusInternalServerError, "فشل اعتماد حفظ قائمة البيع.")
 			return
 		}
@@ -348,7 +368,7 @@ func GetPreviousCustomerOrderHandler(db *sql.DB) http.HandlerFunc {
 				return
 			}
 			lookupErr = db.QueryRowContext(r.Context(), `SELECT s.id, s.invoice_number, s.notes
-                FROM dbo.casherSales s WHERE s.id = @p1 AND s.is_deleted = 0`, id).Scan(&saleID, &invNum, &notes)
+                FROM dbo.casherSales s WHERE s.id = @p1 AND s.is_deleted = 0 `+saleScope+` `, id, scopeUser(r)).Scan(&saleID, &invNum, &notes)
 		case custIDStr != "":
 			cid, err := strconv.Atoi(custIDStr)
 			if err != nil || cid <= 0 {
@@ -356,23 +376,23 @@ func GetPreviousCustomerOrderHandler(db *sql.DB) http.HandlerFunc {
 				return
 			}
 			lookupErr = db.QueryRowContext(r.Context(), `SELECT TOP 1 s.id, s.invoice_number, s.notes
-                FROM dbo.casherSales s WHERE s.is_deleted = 0 AND s.customer_id = @p1
-                ORDER BY s.created_at DESC, s.id DESC`, cid).Scan(&saleID, &invNum, &notes)
+                FROM dbo.casherSales s WHERE s.is_deleted = 0 `+saleScope+`  AND s.customer_id = @p1
+                ORDER BY s.created_at DESC, s.id DESC`, cid, scopeUser(r)).Scan(&saleID, &invNum, &notes)
 		case custPhone != "" || custName != "":
 			// Match the complete phone/name field, not arbitrary substrings in notes.
 			lookupErr = db.QueryRowContext(r.Context(), `SELECT TOP 1 s.id, s.invoice_number, s.notes
                 FROM dbo.casherSales s LEFT JOIN dbo.Customers c ON c.id = s.customer_id
-                WHERE s.is_deleted = 0 AND (
+                WHERE s.is_deleted = 0 `+saleScope+`  AND (
                     (@p1 <> N'' AND (LTRIM(RTRIM(COALESCE(c.phone, N''))) = @p1
                         OR CHARINDEX(N' | الهاتف: ' + @p1 + N' | ', COALESCE(s.notes, N'') + N' | ') > 0))
                     OR (@p1 = N'' AND @p2 <> N'' AND (LTRIM(RTRIM(COALESCE(c.name, N''))) = @p2
                         OR CHARINDEX(N' | الزبون: ' + @p2 + N' | ', COALESCE(s.notes, N'') + N' | ') > 0))
-                ) ORDER BY s.created_at DESC, s.id DESC`, custPhone, custName).Scan(&saleID, &invNum, &notes)
+                ) ORDER BY s.created_at DESC, s.id DESC`, custPhone, custName, scopeUser(r)).Scan(&saleID, &invNum, &notes)
 		default:
 			lookupErr = sql.ErrNoRows
 		}
 		if lookupErr != nil && lookupErr != sql.ErrNoRows {
-			log.Printf("GetPreviousCustomerOrder lookup: %v", lookupErr)
+			log.Printf("GetPreviousCustomerOrder lookup: %T", lookupErr)
 			saleJSONError(w, http.StatusInternalServerError, "فشل البحث عن القائمة")
 			return
 		}
@@ -390,7 +410,7 @@ func GetPreviousCustomerOrderHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		rows, err := db.Query(`
+		rows, err := db.QueryContext(r.Context(), `
 			SELECT si.item_id, COALESCE(i.name, ''), si.packaging_id, COALESCE(u.name, 'وحدة'),
 			       si.quantity, si.unit_price, COALESCE(si.discount, 0)
 			FROM dbo.casherSaleItems si
@@ -480,16 +500,16 @@ func GetUnifiedSalesHistoryHandler(db *sql.DB) http.HandlerFunc {
 				COALESCE(s.notes, '') AS notes
 			FROM dbo.casherSales s
 			LEFT JOIN dbo.Customers c ON c.id = s.customer_id
-			WHERE s.is_deleted = 0
+			WHERE s.is_deleted = 0 ` + saleScope + `
 		`
 		if !includePOS {
 			query += ` AND COALESCE(s.notes, '') LIKE N'[[]SALES_LIST]%'`
 		}
 		query += ` ORDER BY s.created_at DESC, s.id DESC`
 
-		rows, err := db.Query(query)
+		rows, err := db.QueryContext(r.Context(), query, scopeUser(r))
 		if err != nil {
-			log.Printf("GetUnifiedSalesHistory error: %v", err)
+			log.Printf("GetUnifiedSalesHistory error: %T", err)
 			saleJSONError(w, http.StatusInternalServerError, "فشل جلب القوائم السابقة")
 			return
 		}

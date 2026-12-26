@@ -256,7 +256,7 @@ export default function DebtsReportPage() {
                 </span>
               </div>
               <p className="mt-1 text-xs leading-5 text-page-muted sm:text-[length:calc(var(--app-font-size)*13/14)]">
-                متابعة الزبائن المدينين، إجمالي الطلبات، سندات القبض المستلمة، وتفصيل حساب كل زبون على حدة
+                متابعة الزبائن المدينين، إجمالي الطلبات، دفعات الفواتير وسندات القبض، وتفصيل حساب كل زبون على حدة
               </p>
             </div>
           </div>
@@ -347,7 +347,7 @@ export default function DebtsReportPage() {
             <p className="mt-4 tabular-nums text-[length:calc(var(--app-font-size)*22/14)] font-black tracking-tight text-page-accent-text">
               {formatMoney(summary.total_received)}
             </p>
-            <p className="mt-2 text-page-label text-page-muted">سندات القبض المقبوضة</p>
+            <p className="mt-2 text-page-label text-page-muted">دفعات الفواتير وسندات القبض</p>
           </div>
 
           <div className="rounded-[20px] border border-page-border/80 bg-page-panel p-4 shadow-[0_5px_22px_-18px_rgba(15,23,42,0.2)]">

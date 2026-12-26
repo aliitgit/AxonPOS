@@ -64,13 +64,11 @@ async function run() {
     getPaths: () => ({ exports: root }),
   };
   require('../electron/printing/printer.ipc.cjs').registerPrinterIpc({
+    requireSession: async () => {},
     paths,
     getMainWindow: () => win,
     trustedURL: require('node:url').pathToFileURL(index).href,
   });
-  let license = { valid: true, state: 'active' };
-  ipcMain.handle('axon:license:status', () => license);
-  ipcMain.handle('updates:snapshot', () => ({ status: 'idle', appVersion: '1.0.11' }));
   ipcMain.handle('backend-url', () => 'http://fixture.invalid');
   const evaluate = async (s) => {
     try {
@@ -189,19 +187,7 @@ async function run() {
   await evaluate("mountFixture('sale')");
   await click('طباعة فقط');
   await preview();
-  await evaluate("window.openPreview=document.querySelector('dialog[open]');true");
-  license = { valid: false, state: 'missing_usb' };
-  win.webContents.send('axon:license:state', license);
-  await until(
-    "document.querySelector('#license-title') && document.querySelectorAll('dialog[open]').length===2",
-  );
-  assert(await evaluate("openPreview.closest('[inert]') && !openPreview.contains(document.activeElement)"));
-  license = { valid: true, state: 'active' };
-  win.webContents.send('axon:license:state', license);
-  await until(
-    "!document.querySelector('#license-title') && document.querySelector('dialog[open]')===openPreview",
-  );
-  console.log('PASS license lock above open print preview and resume');
+  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"), 1);
   assert.equal((await job()).items[0].unit_price, 17.25);
   assert.equal((await job()).draft, undefined);
   assert.deepEqual(await evaluate('log.writes'), []);

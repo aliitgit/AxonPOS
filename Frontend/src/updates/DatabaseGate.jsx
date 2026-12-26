@@ -1,43 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Database, CircleAlert, RefreshCw, LoaderCircle, Download, HardDrive, Server } from 'lucide-react';
 import ThemedPage from '../pages/constants/ThemedPage';
-import { TitleBar } from '../pages/setup/SetupPage';
+import { TitleBar } from '../pages/setup/TitleBar';
 import UpdateProgress from './UpdateProgress';
 import { useUpdates } from './UpdateProvider';
 
-const titles = {
-  checking: 'جارٍ التحقق من توافق قاعدة البيانات',
-  'waiting-for-license': 'وصّل مفتاح ترخيص USB صالحاً لبدء التحديث. سيستأنف الفحص تلقائياً.',
-  'waiting-for-lock': 'جهاز آخر قد يجري التحديث. ننتظر دور هذا الجهاز.',
-  'waiting-for-admin': 'بانتظار جهاز الإدارة لتحديث قاعدة البيانات. سيُعاد الفحص تلقائياً.',
-  backup: 'جارٍ إنشاء نسخة احتياطية والتحقق من سلامتها',
-  migrating: 'جارٍ تنفيذ الترحيلات',
-  completed: 'اكتمل التحقق. جارٍ تشغيل الخدمة',
-  failed: 'تعذّر إكمال بدء التشغيل',
-  incompatible: 'بنية قاعدة البيانات غير متوافقة',
-};
-const reasons = {
-  license: 'توقّف التحديث قبل بدء الخطوة التالية. وصّل مفتاح الترخيص ثم أعد المحاولة.',
-  connection: 'تعذّر الاتصال بقاعدة البيانات. تحقق من تشغيل SQL Server وإعدادات الاتصال.',
-  config: 'تعذّرت قراءة إعدادات الاتصال. راجع مسؤول النظام.',
-  service: 'توقفت خدمة النظام. راجع سجل الخدمة ثم أعد المحاولة.',
-  listen: 'منفذ الخدمة غير متاح. أغلق أي نسخة أخرى من الخدمة ثم أعد المحاولة.',
-  admin: 'يلزم تشغيل التحديث من جهاز الإدارة أولاً. أعد المحاولة بعد اكتماله.',
-  server: 'يتطلب التحديث قاعدة مستخدم على SQL Server 2017 أو أحدث بمستوى توافق 110 على الأقل.',
-  baseline:
-    'البنية الحالية تختلف عن البنية الأساسية المعتمدة. اطلب من المسؤول مراجعة سجل الخدمة قبل المتابعة.',
-  newer: 'قاعدة البيانات أحدث من هذا البرنامج. ثبّت الإصدار الأحدث على هذا الجهاز.',
-  history: 'بنية سجل الترحيلات غير مطابقة. راجع صلاحيات قراءة السجل وبنيته.',
-  checksum: 'سجل الترحيلات لا يطابق ملفات الإصدار. اطلب من المسؤول مراجعة النسخة المثبّتة.',
-  files: 'ملفات الترحيل غير صالحة. ثبّت نسخة سليمة من البرنامج.',
-  permissions: 'الحساب غير مخوّل بهذه العملية. راجع صلاحيات حساب الترحيل على خادم البيانات.',
-  backup:
-    'تعذّر إنشاء النسخة الاحتياطية أو التحقق منها. افحص المسار والمساحة وصلاحيات الخدمة على خادم SQL Server.',
-  timeout: 'انتهت مهلة انتظار جهاز آخر. أعد المحاولة بعد انتهاء التحديث.',
-  lock: 'تعذّر تأمين قفل التحديث. تحقق من حالة خادم البيانات ثم أعد المحاولة.',
-  cancelled: 'أُلغيت العملية. أعد المحاولة للتحقق من الحالة.',
-  database: 'لم يكتمل التحقق أو الترحيل. راجع سجل الخدمة ثم أعد المحاولة.',
-};
+import { titles, reasons } from './databaseMessages';
 const backups = {
   none: 'غير مطلوبة حالياً',
   running: 'قيد الإنشاء والتحقق',
@@ -108,7 +76,7 @@ export default function DatabaseGate({ children }) {
     <>
       {opened && (
         <div hidden={!ready} inert={!ready} className={ready ? 'contents' : ''}>
-          {children(ready)}
+          {children}
         </div>
       )}
       {(ready || updates.status === 'installing') && <UpdateProgress />}

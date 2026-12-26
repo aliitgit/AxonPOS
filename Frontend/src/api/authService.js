@@ -19,6 +19,8 @@ export async function login(username, password) {
   return data.user;
 }
 
-export function logout() {
+export async function logout() {
+  const revoke = apiRequest('/api/logout', { method: 'POST' });
   clearStoredUser();
+  try { await revoke; } catch { /* Local session is already gone if offline. */ }
 }

@@ -3,13 +3,15 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"golang.org/x/crypto/bcrypt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"casher/models"
 
-	"golang.org/x/crypto/bcrypt"
+	"casher/services"
+	"slices"
 )
 
 type UserHandler struct {
@@ -22,12 +24,12 @@ func NewUserHandler(db *sql.DB) *UserHandler {
 
 // جلب جميع المستخدمين غير المحذوفين
 func (h *UserHandler) GetUsers(w http.ResponseWriter, r *http.Request) {
-	rows, err := h.DB.Query(`
-		SELECT id, username, full_name, role_id, is_active, default_password, created_at 
+	rows, err := h.DB.QueryContext(r.Context(), `
+		SELECT id, username, full_name, role_id, is_active, created_at
 		FROM Users WHERE is_deleted = 0
 	`)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		w.WriteHeader(500)
 		return
 	}
 	defer rows.Close()
@@ -35,194 +37,268 @@ func (h *UserHandler) GetUsers(w http.ResponseWriter, r *http.Request) {
 	var users []models.User
 	for rows.Next() {
 		var u models.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.FullName, &u.RoleID, &u.IsActive, &u.DefaultPassword, &u.CreatedAt); err != nil {
-			continue
+		if err := rows.Scan(&u.ID, &u.Username, &u.FullName, &u.RoleID, &u.IsActive, &u.CreatedAt); err != nil {
+			w.WriteHeader(500)
+			return
 		}
 		users = append(users, u)
 	}
 
+	if rows.Err() != nil {
+		w.WriteHeader(500)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(users)
 }
 
-// إضافة مستخدم جديد
-// إضافة مستخدم جديد مع التحقق الكامل
-// إضافة مستخدم جديد مع التحقق الكامل ومنح الصلاحيات تلقائياً إذا كان مديراً
-func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
-    var u models.User
-    if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusBadRequest)
-        json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "بيانات الطلب غير صالحة"})
-        return
-    }
-
-    u.Username = strings.TrimSpace(u.Username)
-    u.FullName = strings.TrimSpace(u.FullName)
-
-    if u.Username == "" || u.FullName == "" || u.Password == "" {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusBadRequest)
-        json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "يرجى ملء جميع الحقول الإجبارية المطلوبة"})
-        return
-    }
-
-    // تشفير كلمة المرور
-    hashedPassword, err := bcrypt.GenerateFromPassword([]byte(u.Password), bcrypt.DefaultCost)
-    if err != nil {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusInternalServerError)
-        json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "فشل تشفير كلمة المرور"})
-        return
-    }
-
-    // بدء Transaction لضمان حفظ المستخدم والصلاحيات معاً بشكل متزامن وآمن
-    tx, err := h.DB.Begin()
-    if err != nil {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusInternalServerError)
-        json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "حدث خطأ في الاتصال بقاعدة البيانات"})
-        return
-    }
-    defer tx.Rollback()
-
-    // 1. إدخال المستخدم واسترجاع الـ ID الجديد الخاص به مباشرة باستخدام SQL Server (OUTPUT INSERTED.id)
-    var userID int
-    query := `
-        INSERT INTO Users (username, full_name, password_hash, role_id, is_active, is_deleted, default_password, created_at)
-        OUTPUT INSERTED.id
-        VALUES (@p1, @p2, @p3, @p4, @p5, 0, 0, GETDATE())
-    `
-    err = tx.QueryRow(query, u.Username, u.FullName, string(hashedPassword), u.RoleID, u.IsActive).Scan(&userID)
-    if err != nil {
-        w.Header().Set("Content-Type", "application/json")
-        // التقاط خطأ تكرار اسم المستخدم
-        if strings.Contains(err.Error(), "Violation of UNIQUE KEY") || strings.Contains(err.Error(), "UQ_") || strings.Contains(err.Error(), "UNIQUE") {
-            w.WriteHeader(http.StatusBadRequest)
-            json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "اسم المستخدم مستخدم مسبقاً، يرجى اختيار اسم آخر"})
-            return
-        }
-        w.WriteHeader(http.StatusInternalServerError)
-        json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "حدث خطأ أثناء حفظ المستخدم في قاعدة البيانات"})
-        return
-    }
-
-    // 2. التحقق مما إذا كان المستخدم الجديد مديراً (RoleID == 1)
-    if u.RoleID == 1 {
-        // جلب كافة الصلاحيات المتاحة في النظام وإضافتها للمستخدم تلقائياً في جدول UserPermissions
-        rows, err := tx.Query("SELECT id FROM Permissions")
-        if err == nil {
-            defer rows.Close()
-            for rows.Next() {
-                var permID int
-                if rows.Scan(&permID) == nil {
-                    _, _ = tx.Exec("INSERT INTO UserPermissions (user_id, permission_id) VALUES (@p1, @p2)", userID, permID)
-                }
-            }
-        }
-    } else if len(u.Permissions) > 0 {
-        // (اختياري) إذا تم إرسال صلاحيات مخصصة لمستخدم غير مدير
-        for _, code := range u.Permissions {
-            var permID int
-            err := tx.QueryRow("SELECT id FROM Permissions WHERE code = @p1", code).Scan(&permID)
-            if err == nil {
-                _, _ = tx.Exec("INSERT INTO UserPermissions (user_id, permission_id) VALUES (@p1, @p2)", userID, permID)
-            }
-        }
-    }
-
-    // تأكيد المعاملة (Commit)
-    if err := tx.Commit(); err != nil {
-        w.Header().Set("Content-Type", "application/json")
-        w.WriteHeader(http.StatusInternalServerError)
-        json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "فشل تأكيد حفظ بيانات المستخدم والصلاحيات"})
-        return
-    }
-
-    w.Header().Set("Content-Type", "application/json")
-    w.WriteHeader(http.StatusCreated)
-    json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "تم إضافة المستخدم وتعيين صلاحياته بنجاح"})
+type accountInput struct {
+	Username    string   `json:"username"`
+	FullName    string   `json:"full_name"`
+	Password    string   `json:"password"`
+	RoleID      int      `json:"role_id"`
+	Active      bool     `json:"is_active"`
+	Permissions []string `json:"permissions"`
 }
 
-// تعديل بيانات المستخدم مع التحقق
-func (h *UserHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(r.URL.Path, "/")
-	idStr := parts[len(parts)-1]
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "معرف المستخدم غير صالح"})
-		return
+func admin(r *http.Request) bool { return r.Context().Value("role_id") == 1 }
+func grant(r *http.Request, code string) bool {
+	perms, _ := r.Context().Value("permissions").([]string)
+	return admin(r) || slices.Contains(perms, code)
+}
+func decodeAccount(w http.ResponseWriter, r *http.Request, creating bool) (accountInput, bool) {
+	var a accountInput
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if dec.Decode(&a) != nil || strings.TrimSpace(a.Username) == "" || strings.TrimSpace(a.FullName) == "" || a.RoleID <= 0 || len(a.Permissions) > 512 {
+		saleJSONError(w, 400, "بيانات المستخدم غير صالحة")
+		return a, false
 	}
-
-	var u models.User
-	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "بيانات التعديل غير صالحة"})
-		return
+	if !fits(strings.TrimSpace(a.Username), 50) || !fits(strings.TrimSpace(a.FullName), 100) {
+		saleJSONError(w, 400, "اسم المستخدم أو الاسم الكامل أطول من المسموح")
+		return a, false
 	}
-
-	u.Username = strings.TrimSpace(u.Username)
-	u.FullName = strings.TrimSpace(u.FullName)
-
-	if u.Username == "" || u.FullName == "" {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "اسم المستخدم والاسم الكامل حقول إجبارية"})
-		return
+	a.Username = strings.TrimSpace(a.Username)
+	a.FullName = strings.TrimSpace(a.FullName)
+	if creating && !admin(r) && (a.RoleID != 2 || len(a.Permissions) > 0) || !creating && (!admin(r) && a.Password != "" || len(a.Permissions) > 0) {
+		saleJSONError(w, 403, "تغيير الدور أو كلمة المرور يتطلب صلاحية المدير")
+		return a, false
 	}
-
-	var dbErr error
-	if u.Password != "" {
-		hashedPassword, _ := bcrypt.GenerateFromPassword([]byte(u.Password), bcrypt.DefaultCost)
-		_, dbErr = h.DB.Exec(`
-			UPDATE Users SET username = @p1, full_name = @p2, password_hash = @p3, role_id = @p4, is_active = @p5 
-			WHERE id = @p6
-		`, u.Username, u.FullName, string(hashedPassword), u.RoleID, u.IsActive, id)
-	} else {
-		_, dbErr = h.DB.Exec(`
-			UPDATE Users SET username = @p1, full_name = @p2, role_id = @p3, is_active = @p4 
-			WHERE id = @p5
-		`, u.Username, u.FullName, u.RoleID, u.IsActive, id)
-	}
-
-	if dbErr != nil {
-		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(dbErr.Error(), "Violation of UNIQUE KEY") || strings.Contains(dbErr.Error(), "UQ_") || strings.Contains(dbErr.Error(), "UNIQUE") {
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "اسم المستخدم مستخدم مسبقاً لمستخدم آخر"})
-			return
+	if creating || a.Password != "" {
+		hash, err := services.HashNewPassword(a.Password)
+		if err != nil {
+			saleJSONError(w, 400, err.Error())
+			return a, false
 		}
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "فشل تحديث بيانات المستخدم"})
-		return
+		a.Password = hash
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "تم تحديث بيانات المستخدم بنجاح"})
+	return a, true
 }
-// حذف المستخدم (Soft Delete)
+
+// Lock the target through the update. Delegates cannot edit themselves, another
+// administrator, or a user with permissions/scopes outside their own grant.
+func lockTarget(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id int, allowSelf bool) (int, bool) {
+	var role int
+	err := tx.QueryRowContext(r.Context(), "SELECT role_id FROM dbo.Users WITH(UPDLOCK,HOLDLOCK) WHERE id=@p1 AND is_deleted=0", id).Scan(&role)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			saleJSONError(w, 404, "المستخدم غير موجود")
+		} else {
+			w.WriteHeader(500)
+		}
+		return 0, false
+	}
+	actor := r.Context().Value("user_id").(int)
+	denied := actor == id && (!allowSelf || !admin(r))
+	if !admin(r) {
+		var outside int
+		err = tx.QueryRowContext(r.Context(), `SELECT CASE WHEN EXISTS(
+    SELECT permission_id FROM UserPermissions WHERE user_id=@p1 EXCEPT SELECT permission_id FROM UserPermissions WHERE user_id=@p2)
+    OR EXISTS(SELECT warehouse_id FROM UserWarehouses WHERE user_id=@p1 EXCEPT SELECT warehouse_id FROM UserWarehouses WHERE user_id=@p2)
+    THEN 1 ELSE 0 END`, id, actor).Scan(&outside)
+		if err != nil {
+			w.WriteHeader(500)
+			return 0, false
+		}
+		denied = denied || role == 1 || outside != 0
+	}
+	if denied {
+		saleJSONError(w, 403, "لا يمكن تعديل هذا الحساب")
+		return 0, false
+	}
+	return role, true
+}
+
+// Serialize the final check, including when two administrators concurrently
+// attempt to remove or demote one another. The caller rolls back on rejection.
+func ensureAdministrator(w http.ResponseWriter, tx *sql.Tx) bool {
+	var id int
+	err := tx.QueryRow("SELECT TOP (1) id FROM dbo.Users WITH(UPDLOCK,HOLDLOCK) WHERE role_id=1 AND is_active=1 AND is_deleted=0 ORDER BY id").Scan(&id)
+	if err == sql.ErrNoRows {
+		saleJSONError(w, 409, "يجب إبقاء مدير واحد فعال على الأقل")
+		return false
+	}
+	if err != nil {
+		w.WriteHeader(500)
+		return false
+	}
+	return true
+}
+
+func finishAccount(w http.ResponseWriter, tx *sql.Tx, id int, msg string) {
+	if _, err := tx.Exec("DELETE FROM dbo.AxonSessions WHERE user_id=@p1", id); err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if tx.Commit() != nil {
+		w.WriteHeader(500)
+		return
+	}
+	writeAuthJSON(w, 200, map[string]any{"success": true, "message": msg})
+}
+
+func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
+	a, ok := decodeAccount(w, r, true)
+	if !ok {
+		return
+	}
+	tx, err := h.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	defer tx.Rollback()
+	var id int
+	err = tx.QueryRow(`INSERT INTO dbo.Users(username,full_name,password_hash,role_id,is_active,is_deleted,default_password,created_at)
+ OUTPUT INSERTED.id VALUES(@p1,@p2,@p3,@p4,@p5,0,0,GETDATE())`, a.Username, a.FullName, a.Password, a.RoleID, a.Active).Scan(&id)
+	if err != nil {
+		handleDBError(w, err)
+		return
+	}
+	if !savePermissions(w, r, tx, id, a.RoleID, a.Permissions) {
+		return
+	}
+	if tx.Commit() != nil {
+		w.WriteHeader(500)
+		return
+	}
+	writeAuthJSON(w, 201, map[string]any{"success": true, "message": "تم إضافة المستخدم بنجاح"})
+}
+
+func (h *UserHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/api/users/"))
+	if err != nil || id <= 0 {
+		saleJSONError(w, 400, "معرف غير صالح")
+		return
+	}
+	a, ok := decodeAccount(w, r, false)
+	if !ok {
+		return
+	}
+	tx, err := h.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	defer tx.Rollback()
+	role, ok := lockTarget(w, r, tx, id, true)
+	if !ok {
+		return
+	}
+	if r.Context().Value("user_id") == id && a.Password != "" {
+		saleJSONError(w, 403, "استخدم تغيير كلمة المرور من الشريط العلوي")
+		return
+	}
+	if (role != a.RoleID && !admin(r)) || (r.Context().Value("user_id") == id && (role != a.RoleID || !a.Active)) {
+		saleJSONError(w, 403, "لا يمكن تعديل الدور أو تعطيل الحساب")
+		return
+	}
+	_, err = tx.Exec(`UPDATE dbo.Users SET username=@p1,full_name=@p2,role_id=@p3,is_active=@p4,
+ password_hash=CASE WHEN @p5='' THEN password_hash ELSE @p5 END WHERE id=@p6`, a.Username, a.FullName, a.RoleID, a.Active, a.Password, id)
+	if err != nil {
+		handleDBError(w, err)
+		return
+	}
+	if role == 1 && (!a.Active || a.RoleID != 1) && !ensureAdministrator(w, tx) {
+		return
+	}
+	if role == 1 && a.RoleID != 1 && !savePermissions(w, r, tx, id, a.RoleID, nil) {
+		return
+	}
+	finishAccount(w, tx, id, "تم تحديث بيانات المستخدم بنجاح")
+}
+
 func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
-	parts := strings.Split(r.URL.Path, "/")
-	idStr := parts[len(parts)-1]
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "معرف غير صالح"})
+	id, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/api/users/"))
+	if err != nil || id <= 0 {
+		saleJSONError(w, 400, "معرف غير صالح")
 		return
 	}
-
-	_, err = h.DB.Exec("UPDATE Users SET is_deleted = 1 WHERE id = @p1", id)
+	tx, err := h.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "message": "فشل حذف المستخدم"})
+		w.WriteHeader(500)
 		return
 	}
+	defer tx.Rollback()
+	role, ok := lockTarget(w, r, tx, id, false)
+	if !ok {
+		return
+	}
+	if _, err = tx.Exec("UPDATE Users SET is_deleted=1 WHERE id=@p1", id); err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if role == 1 && !ensureAdministrator(w, tx) {
+		return
+	}
+	finishAccount(w, tx, id, "تم حذف المستخدم بنجاح")
+}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"message": "تم حذف المستخدم بنجاح"})
+func (h *UserHandler) ChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if d.Decode(&body) != nil || body.Current == "" || len(body.Current) > 72 || body.New == body.Current {
+		saleJSONError(w, 400, "أدخل كلمة المرور الحالية وكلمة جديدة مختلفة")
+		return
+	}
+	id := r.Context().Value("user_id").(int)
+	var old string
+	err := h.DB.QueryRowContext(r.Context(), "SELECT password_hash FROM dbo.Users WHERE id=@p1 AND is_active=1 AND is_deleted=0", id).Scan(&old)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if bcrypt.CompareHashAndPassword([]byte(old), []byte(body.Current)) != nil {
+		saleJSONError(w, 403, "كلمة المرور الحالية غير صحيحة")
+		return
+	}
+	hash, err := services.HashNewPassword(body.New)
+	if err != nil {
+		saleJSONError(w, 400, err.Error())
+		return
+	}
+	tx, err := h.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(r.Context(), `UPDATE dbo.Users SET password_hash=@p1,default_password=0 WHERE id=@p2 AND password_hash COLLATE Latin1_General_100_BIN2=@p3 AND is_active=1 AND is_deleted=0`, hash, id, old)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if n, e := result.RowsAffected(); e != nil || n != 1 {
+		saleJSONError(w, 409, "تم تغيير بيانات الحساب. أعد تسجيل الدخول")
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), "INSERT dbo.AuditLogs(user_id,action,table_name,record_id,details,created_at) VALUES(@p1,'PASSWORD_CHANGE','Users',@p1,N'تغيير كلمة المرور الشخصية',GETDATE())", id); err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	finishAccount(w, tx, id, "تم تغيير كلمة المرور. أعد تسجيل الدخول")
 }

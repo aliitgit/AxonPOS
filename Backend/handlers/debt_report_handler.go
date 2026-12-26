@@ -164,15 +164,15 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 					END AS FLOAT) AS balance
 				FROM dbo.casherSales s
 				LEFT JOIN dbo.users u ON u.id = s.created_by
-				WHERE s.is_deleted = 0
+				WHERE s.is_deleted = 0 ` + saleScope + `
 				  AND s.customer_id = @p1
 				  AND (@p2 = 1 OR (CAST(s.invoice_date AS DATETIME2) >= @p3 AND CAST(s.invoice_date AS DATETIME2) <= @p4))
 				  AND (@p5 IS NULL OR s.created_by = @p5)
 				ORDER BY s.invoice_date DESC, s.id DESC
 			`
-			invRows, err := db.QueryContext(r.Context(), invQuery, *customerIDFilter, allTimeFlag, fromDate, toDate, userIDFilter)
+			invRows, err := db.QueryContext(r.Context(), invQuery, *customerIDFilter, allTimeFlag, fromDate, toDate, userIDFilter, scopeUser(r))
 			if err != nil {
-				log.Printf("GetDebtReportHandler invoices ledger error: %v", err)
+				log.Printf("GetDebtReportHandler invoices ledger error: %T", err)
 				w.WriteHeader(http.StatusInternalServerError)
 				_ = json.NewEncoder(w).Encode(map[string]interface{}{
 					"success": false,
@@ -246,9 +246,10 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 					s.customer_id,
 					COUNT(*) AS invoices_count,
 					CAST(COALESCE(SUM(s.total_amount), 0) AS FLOAT) AS total_orders,
+					COALESCE(SUM(s.amount_received), 0) AS sales_received,
 					MAX(CAST(s.invoice_date AS DATETIME2)) AS last_invoice_dt
 				FROM dbo.casherSales s
-				WHERE s.is_deleted = 0
+				WHERE s.is_deleted = 0 ` + saleScope + `
 				  AND s.customer_id > 1
 				  AND (@p1 = 1 OR (CAST(s.invoice_date AS DATETIME2) >= @p2 AND CAST(s.invoice_date AS DATETIME2) <= @p3))
 				  AND (@p4 IS NULL OR s.customer_id = @p4)
@@ -284,13 +285,13 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 				COALESCE(sa.invoices_count, 0) AS invoices_count,
 				COALESCE(va.vouchers_count, 0) AS vouchers_count,
 				COALESCE(sa.total_orders, 0) AS total_orders,
-				COALESCE(va.vouchers_received, 0) AS total_received,
+				COALESCE(sa.sales_received, 0) + COALESCE(va.vouchers_received, 0) AS total_received,
 				CAST(CASE
 					WHEN COALESCE(c.is_permanent, 0) = 1 AND ab.account_balance IS NOT NULL THEN
 						CASE WHEN ab.account_balance > 0 THEN ab.account_balance ELSE 0 END
 					ELSE
-						CASE WHEN (COALESCE(sa.total_orders, 0) - COALESCE(va.vouchers_received, 0)) > 0
-						     THEN (COALESCE(sa.total_orders, 0) - COALESCE(va.vouchers_received, 0))
+						CASE WHEN (COALESCE(sa.total_orders, 0) - COALESCE(sa.sales_received, 0) - COALESCE(va.vouchers_received, 0)) > 0
+						     THEN (COALESCE(sa.total_orders, 0) - COALESCE(sa.sales_received, 0) - COALESCE(va.vouchers_received, 0))
 						     ELSE 0 END
 				END AS FLOAT) AS total_debt,
 				CONVERT(VARCHAR(10), sa.last_invoice_dt, 23) AS last_invoice_date,
@@ -314,9 +315,9 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY total_debt DESC, total_orders DESC, c.name ASC
 		`
 
-		rows, err := db.QueryContext(r.Context(), query, allTimeFlag, fromDate, toDate, customerIDFilter, userIDFilter)
+		rows, err := db.QueryContext(r.Context(), query, allTimeFlag, fromDate, toDate, customerIDFilter, userIDFilter, scopeUser(r))
 		if err != nil {
-			log.Printf("GetDebtReportHandler query error: %v", err)
+			log.Printf("GetDebtReportHandler query error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -348,7 +349,7 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 				&lastRec,
 				&daysSince,
 			); err != nil {
-				log.Printf("GetDebtReportHandler scan error: %v", err)
+				log.Printf("GetDebtReportHandler scan error: %T", err)
 				continue
 			}
 
@@ -372,8 +373,8 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 				}
 			}
 
-			isOverdue := row.TotalDebt > 0.01 && row.DaysSinceLastAct != nil && *row.DaysSinceLastAct >= 30
-			if row.TotalDebt > 0.01 {
+			isOverdue := row.TotalDebt > 0 && row.DaysSinceLastAct != nil && *row.DaysSinceLastAct >= 30
+			if row.TotalDebt > 0 {
 				if isOverdue {
 					row.StatusLabel = "دين متأخر (+30 يوم)"
 				} else {
@@ -389,11 +390,11 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 
 			switch statusFilter {
 			case "debtors":
-				if row.TotalDebt <= 0.01 {
+				if row.TotalDebt <= 0 {
 					continue
 				}
 			case "settled":
-				if row.TotalDebt > 0.01 {
+				if row.TotalDebt > 0 {
 					continue
 				}
 			case "overdue":
@@ -405,7 +406,7 @@ func GetDebtReportHandler(db *sql.DB) http.HandlerFunc {
 			list = append(list, row)
 
 			summary.CustomersCount++
-			if row.TotalDebt > 0.01 {
+			if row.TotalDebt > 0 {
 				summary.DebtorsCount++
 			}
 			summary.TotalOrders += row.TotalOrders

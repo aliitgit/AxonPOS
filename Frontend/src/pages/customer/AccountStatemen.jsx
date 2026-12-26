@@ -1,3 +1,5 @@
+import StatementDocument from './StatementDocument';
+import { balanceLabel, statementPeriod } from './statement';
 import { usePageData } from '../constants/pageRefresh';
 import React, { useEffect, useMemo, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
@@ -61,7 +63,7 @@ const loadSavedState = () => {
 const formatMoney = (value) => {
   const num = Number(value);
   if (!Number.isFinite(num)) return '0';
-  return num.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  return num.toLocaleString('en-US', { maximumFractionDigits: 4 });
 };
 
 const getBadgeStyle = (type) => {
@@ -138,6 +140,7 @@ export default function AccountStatementPage() {
 
     if (!background) {
       setLoading(true);
+      setStatement(null);
       setExpandedRows({});
     }
     setError('');
@@ -178,63 +181,17 @@ export default function AccountStatementPage() {
     [customers, selectedCustomerId]
   );
 
-  // حساب الرصيد التراكمي لكل حركة: المبلغ السابق + الفاتورة الحالية / الحركة = المبلغ الصافي
-  const computedRows = useMemo(() => {
-    const rawList = Array.isArray(statement?.movements) ? [...statement.movements] : [];
-
-rawList.sort((a, b) => {
-  const ta = Date.parse(`${a.date || ''}T${a.time || '00:00:00'}`) || 0;
-  const tb = Date.parse(`${b.date || ''}T${b.time || '00:00:00'}`) || 0;
-  if (ta !== tb) return ta - tb;
-  return (Number(a.id) || 0) - (Number(b.id) || 0);
-});
-
-    let runningBalance = 0;
-    const withBalances = rawList.map((row) => {
-      const previousAmount = runningBalance;
-      const currentAmount = Number(row.delta) || 0;
-      const netAmount = previousAmount + currentAmount;
-      runningBalance = netAmount;
-
-      return {
-        ...row,
-        previousAmount,
-        currentAmount,
-        netAmount,
-      };
-    });
-
-    return withBalances.filter((row) => {
-      if (dateFrom && row.date && row.date < dateFrom) return false;
-      if (dateTo && row.date && row.date > dateTo) return false;
-      return true;
-    });
-  }, [statement, dateFrom, dateTo]);
-
-  const summary = useMemo(() => {
-    const allMovements = Array.isArray(statement?.movements) ? statement.movements : [];
-    const totalBalance = allMovements.reduce((acc, m) => acc + (Number(m.delta) || 0), 0);
-    const openingBalance = Number(statement?.accountInfo?.openingBalance) || 0;
-    const invoicesCount = allMovements.filter((m) => String(m.type).startsWith('invoice')).length;
-    const paymentsTotal = allMovements
-      .filter((m) => Number(m.delta) < 0)
-      .reduce((acc, m) => acc + Math.abs(Number(m.delta) || 0), 0);
-
-    return {
-      totalBalance,
-      openingBalance,
-      invoicesCount,
-      paymentsTotal,
-      openedAt: statement?.accountInfo?.openedAt || '—',
-      updatedOpeningAt: statement?.accountInfo?.updatedOpeningAt || null,
-    };
-  }, [statement]);
+  const [movementType, setMovementType] = useState('');
+  const summary = useMemo(() => statementPeriod(statement?.movements, dateFrom, dateTo, movementType),
+    [statement, dateFrom, dateTo, movementType]);
+  const computedRows = summary.rows;
 
   const toggleRowExpand = (id) => {
     setExpandedRows((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const resetFilters = () => {
+    setMovementType('');
     setDateFrom('');
     setDateTo('');
   };
@@ -387,9 +344,9 @@ rawList.sort((a, b) => {
 
           {statement?.accountInfo && (
             <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-page-secondary">
-              <span>تاريخ فتح الحساب: <strong className="tabular-nums text-page-text">{summary.openedAt}</strong></span>
-              {summary.updatedOpeningAt && (
-                <span>• آخر تعديل للرصيد الافتتاحي: <strong className="tabular-nums text-page-warning">{summary.updatedOpeningAt}</strong></span>
+              <span>تاريخ فتح الحساب: <strong className="tabular-nums text-page-text">{statement?.accountInfo?.openedAt || '—'}</strong></span>
+              {statement?.accountInfo?.updatedOpeningAt && (
+                <span>• آخر تعديل للرصيد الافتتاحي: <strong className="tabular-nums text-page-warning">{statement?.accountInfo?.updatedOpeningAt}</strong></span>
               )}
             </div>
           )}
@@ -397,42 +354,54 @@ rawList.sort((a, b) => {
       </div>
 
       {/* بطاقات الملخص والرصيد الكلي */}
-      {selectedCustomerId && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {selectedCustomerId && !loading && !error && (
+        <div role="group" aria-label="ملخص حساب الزبون" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-2xs">
+            <span className="text-xs font-bold text-page-muted">الرصيد السابق{summary.openingBalance < 0 && ' لصالح الزبون'}</span>
+            <p className="mt-2 tabular-nums text-xl font-extrabold text-page-text">
+              {formatMoney(Math.abs(summary.openingBalance))} <span className="text-xs font-bold text-page-muted">د.ع</span>
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-2xs">
+            <span className="text-xs font-bold text-page-muted">إجمالي المشتريات بعد التعديل والإلغاء</span>
+            <p className="mt-2 tabular-nums text-xl font-extrabold text-page-sky">
+              {summary.sales === null ? 'غير متاح' : <>{formatMoney(summary.sales)} <span className="text-xs font-bold text-page-muted">د.ع</span></>}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-2xs">
+            <span className="text-xs font-bold text-page-muted">إجمالي المبالغ المدفوعة</span>
+            <p className="mt-2 tabular-nums text-xl font-extrabold text-page-success">
+              {summary.paymentsTotal === null ? 'غير متاح' : <>{formatMoney(summary.paymentsTotal)} <span className="text-xs font-bold text-page-muted">د.ع</span></>}
+            </p>
+          </div>
+
           <div className="rounded-2xl border border-page-accent/40 bg-page-panel p-4 shadow-2xs">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-page-muted">الرصيد الكلي الحالي</span>
+              <span className="text-xs font-bold text-page-muted">{summary.totalBalance === 0 ? 'الحساب مسدد' : `المبلغ المتبقي ${balanceLabel(summary.totalBalance)}`}</span>
               <Wallet className="h-4 w-4 text-page-accent-text" />
             </div>
             <p className="mt-2 tabular-nums text-xl font-black text-page-accent-text">
-              {formatMoney(summary.totalBalance)} <span className="text-xs font-bold text-page-muted">د.ع</span>
+              {formatMoney(Math.abs(summary.totalBalance))} <span className="text-xs font-bold text-page-muted">د.ع</span>
             </p>
-          </div>
-
-          <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-2xs">
-            <span className="text-xs font-bold text-page-muted">الرصيد الافتتاحي</span>
-            <p className="mt-2 tabular-nums text-xl font-extrabold text-page-text">
-              {formatMoney(summary.openingBalance)} <span className="text-xs font-bold text-page-muted">د.ع</span>
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-2xs">
-            <span className="text-xs font-bold text-page-muted">عدد الفواتير المسجلة</span>
-            <p className="mt-2 tabular-nums text-xl font-extrabold text-page-sky">
-              {summary.invoicesCount} <span className="text-xs font-bold text-page-muted">فاتورة</span>
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-page-border bg-page-panel p-4 shadow-2xs">
-            <span className="text-xs font-bold text-page-muted">إجمالي التسديدات / الدفعات</span>
-            <p className="mt-2 tabular-nums text-xl font-extrabold text-page-success">
-              {formatMoney(summary.paymentsTotal)} <span className="text-xs font-bold text-page-muted">د.ع</span>
-            </p>
+            {summary.adjustments !== 0 && (
+              <p className="mt-1 text-xs text-page-muted">
+                {summary.adjustments > 0 ? 'يشمل زيادة يدوية' : 'يشمل تخفيضاً يدوياً'} بمبلغ {formatMoney(Math.abs(summary.adjustments))} د.ع
+              </p>
+            )}
           </div>
         </div>
       )}
 
-      {/* جدول كشف الحساب: المبلغ السابق + الفاتورة الحالية = المبلغ الصافي */}
+      {selectedCustomerId && !loading && !error && <div className="flex flex-wrap items-center gap-3 text-sm font-bold text-page-secondary">
+        <select aria-label="نوع الحركة" className="rounded-xl border border-page-border bg-page-panel p-2" value={movementType} onChange={e => setMovementType(e.target.value)}>
+          <option value="">جميع الحركات</option><option value="invoice">الفواتير</option>
+          <option value="payment">سندات القبض</option><option value="adjustment">تعديلات الرصيد والإلغاء</option>
+        </select>
+        {summary.sales === null && <span className="text-page-muted">لا تتوفر تفاصيل بعض التعديلات لهذه الفترة. اعرض كل التواريخ لمعرفة الإجماليات.</span>}
+        {movementType && <span className="text-page-muted">الأرصدة والملخص يشملان جميع حركات الفترة</span>}
+      </div>}
       <div className="overflow-hidden rounded-2xl border border-page-border bg-page-panel shadow-2xs">
         {!selectedCustomerId ? (
           <div className="flex min-h-64 flex-col items-center justify-center p-6 text-center text-page-muted">
@@ -460,8 +429,9 @@ rawList.sort((a, b) => {
                   <th className="px-3 py-3.5 font-extrabold">المرجع</th>
                   <th className="px-3 py-3.5 font-extrabold">نوع الحركة / الدفع</th>
                   <th className="px-3 py-3.5 font-extrabold">المبلغ السابق</th>
-                  <th className="px-3 py-3.5 font-extrabold">الفاتورة الحالية / الحركة</th>
-                  <th className="px-3 py-3.5 font-extrabold">المبلغ الصافي</th>
+                  <th className="px-3 py-3.5 font-extrabold">المستحق / المضاف</th>
+                  <th className="px-3 py-3.5 font-extrabold">المدفوع / المخصوم</th>
+                  <th className="px-3 py-3.5 font-extrabold">الرصيد بعد الحركة</th>
                   <th className="px-3 py-3.5 font-extrabold">البيان / الملاحظات</th>
                   {viewMode === 'general' && <th className="px-3 py-3.5 text-center font-extrabold">المواد</th>}
                 </tr>
@@ -471,7 +441,7 @@ rawList.sort((a, b) => {
                 {computedRows.map((row) => {
                   const hasItems = Array.isArray(row.items) && row.items.length > 0;
                   const isExpanded = viewMode === 'detailed' || Boolean(expandedRows[row.id]);
-                  const currentSign = row.currentAmount > 0 ? '+' : '';
+
 
                   return (
                     <React.Fragment key={row.id}>
@@ -482,7 +452,7 @@ rawList.sort((a, b) => {
                         </td>
 
                         <td className="whitespace-nowrap px-3 py-3 tabular-nums font-bold text-page-text">
-                          {row.reference || '—'}
+                          <StatementDocument row={row} customerId={selectedCustomerId} money={formatMoney} />
                         </td>
 
                         <td className="whitespace-nowrap px-3 py-3">
@@ -499,23 +469,10 @@ rawList.sort((a, b) => {
                           {formatMoney(row.previousAmount)}
                         </td>
 
-                        {/* الفاتورة الحالية / الحركة */}
-                        <td
-                          className={`whitespace-nowrap px-3 py-3 tabular-nums font-extrabold ${
-                            row.currentAmount > 0
-                              ? 'text-page-sky'
-                              : row.currentAmount < 0
-                              ? 'text-page-success'
-                              : 'text-page-secondary'
-                          }`}
-                        >
-                          {currentSign}
-                          {formatMoney(row.currentAmount)}
-                        </td>
-
-                        {/* المبلغ الصافي = المبلغ السابق + الفاتورة الحالية */}
+                        <td className="whitespace-nowrap px-3 py-3 font-bold tabular-nums text-page-sky">{formatMoney(row.debit)}</td>
+                        <td className="whitespace-nowrap px-3 py-3 font-bold tabular-nums text-page-success">{formatMoney(row.credit)}</td>
                         <td className="whitespace-nowrap px-3 py-3 tabular-nums text-sm font-black text-page-accent-text">
-                          {formatMoney(row.netAmount)}
+                          {formatMoney(Math.abs(row.netAmount))} · {balanceLabel(row.netAmount)}
                         </td>
 
                         <td className="max-w-xs px-3 py-3 font-medium text-page-secondary">
@@ -550,7 +507,7 @@ rawList.sort((a, b) => {
                       {/* تفاصيل المواد: تظهر تلقائياً في الوضع التفصيلي، أو عند توسيع السطر في الوضع العام */}
                       {hasItems && isExpanded && (
                         <tr className="bg-page-subtle/60">
-                          <td colSpan={viewMode === 'general' ? 8 : 7} className="px-3 pb-4 pt-1">
+                          <td colSpan={viewMode === 'general' ? 9 : 8} className="px-3 pb-4 pt-1">
                             <div className="mr-3 max-w-3xl overflow-hidden rounded-xl border border-page-border border-r-4 border-r-page-info bg-page-panel shadow-2xs">
                               <div className="flex items-center justify-between gap-2 border-b border-page-border bg-page-subtle px-3 py-2">
                                 <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-page-secondary">
@@ -588,7 +545,7 @@ rawList.sort((a, b) => {
                                   {row.items.map((item, itemIndex) => {
                                     const qty = Number(item.qty) || 0;
                                     const unitPrice = Number(item.unitPrice) || 0;
-                                    const lineTotal = qty * unitPrice;
+                                    const lineTotal = item.lineTotal ?? qty * unitPrice;
                                     return (
                                       <tr key={item.id} className="hover:bg-page-hover/70">
                                         <td className="px-2 py-2 text-center tabular-nums text-page-label text-page-muted">{itemIndex + 1}</td>
@@ -608,10 +565,10 @@ rawList.sort((a, b) => {
                                 <tfoot>
                                   <tr className="border-t border-page-border bg-page-subtle">
                                     <td colSpan={5} className="px-2 py-2 text-page-label font-extrabold text-page-secondary">
-                                      مجموع المواد
+                                      مجموع الأسطر بعد خصم المادة
                                     </td>
                                     <td className="px-2 py-2 text-left tabular-nums text-sm font-black text-page-text">
-                                      {formatMoney(row.items.reduce((sum, it) => sum + (Number(it.qty) || 0) * (Number(it.unitPrice) || 0), 0))}
+                                      {formatMoney(row.items.reduce((sum, it) => sum + (it.lineTotal ?? (Number(it.qty) || 0) * (Number(it.unitPrice) || 0)), 0))}
                                     </td>
                                   </tr>
                                 </tfoot>

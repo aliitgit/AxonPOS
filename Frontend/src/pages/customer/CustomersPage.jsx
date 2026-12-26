@@ -1,3 +1,4 @@
+import { hasPermission } from '../../utils/permissionHelper';
 import { usePageData } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ThemedPage from '../constants/ThemedPage';
@@ -61,6 +62,7 @@ export default function CustomersPage() {
   // بيانات الرصيد الافتتاحي والحالي للزبون المحدد
 // بيانات الرصيد الفعلي للزبون المحدد
 const [loadingBalance, setLoadingBalance] = useState(false);
+const [balanceUnavailable, setBalanceUnavailable] = useState(false);
 const [balanceInput, setBalanceInput] = useState('0');
 const [currentBalance, setCurrentBalance] = useState(0);
 const [openingUpdatedAt, setOpeningUpdatedAt] = useState(null);
@@ -163,11 +165,13 @@ const [savingBalance, setSavingBalance] = useState(false);
       const balance = res?.balance ?? res ?? {};
       const amount = Number(balance.current_balance ?? balance.currentBalance ?? 0);
       const safe = Number.isFinite(amount) ? amount : 0;
+      setBalanceUnavailable(false);
       setCurrentBalance(safe);
       setBalanceInput((draft) => background && draft !== String(currentBalance) ? draft : String(safe));
       setOpeningUpdatedAt(balance.updated_opening_at ?? balance.updatedOpeningAt ?? null);
     } catch (error) {
       if (!current()) return;
+      setBalanceUnavailable(true);
       if (background) throw error;
       setCurrentBalance(0);
       setBalanceInput('0');
@@ -202,7 +206,7 @@ const [savingBalance, setSavingBalance] = useState(false);
   // حفظ تعديل معلومات الزبون مباشرة من المربع الجانبي
   const handleSaveCustomerInfo = async (e) => {
     e.preventDefault();
-    if (!selectedCustomer || Number(selectedCustomer.id) === 1) return;
+    if (savingInfo || !canEdit || !selectedCustomer || Number(selectedCustomer.id) === 1) return;
 
     const trimmedName = sideForm.name.trim();
     if (!trimmedName) {
@@ -228,7 +232,8 @@ const [savingBalance, setSavingBalance] = useState(false);
   };
 
   const handleSaveBalance = async () => {
-  if (!selectedCustomer) return;
+  if (!selectedCustomer || savingBalance || loadingBalance || balanceUnavailable || !canSetBalance) return;
+  if (!balanceInput.trim()) return showToast('error','أدخل الرصيد الجديد أو اكتب صفراً لتصفير الحساب');
 
   const parsedTargetBalance = Number(balanceInput);
   if (!Number.isFinite(parsedTargetBalance)) {
@@ -290,6 +295,7 @@ const [savingBalance, setSavingBalance] = useState(false);
 
   const handleCreateCustomer = async (e) => {
     e.preventDefault();
+    if (creating) return;
     setCreateError('');
 
     const trimmedName = createForm.name.trim();
@@ -346,8 +352,11 @@ const [savingBalance, setSavingBalance] = useState(false);
     );
   };
 
+  const canManage = hasPermission('MANAGE_CUSTOMERS');
+  const canEdit = canManage || hasPermission('EDIT_CUSTOMERS');
+  const canSetBalance = canManage || hasPermission('EDIT_CUSTOMER_BALANCE');
   const isBaseCashCustomer = selectedCustomer && Number(selectedCustomer.id) === 1;
-  const balanceTone =
+  const balanceTone = balanceUnavailable ? {text:'text-page-muted',label:'غير متاح'} :
     currentBalance > 0
       ? { text: 'text-page-danger', label: 'عليه (مدين)' }
       : currentBalance < 0
@@ -375,7 +384,7 @@ const [savingBalance, setSavingBalance] = useState(false);
             </div>
           </div>
 
-          <button
+          {(canManage || hasPermission('ADD_CUSTOMERS')) && <button
             type="button"
             onClick={() => {
               setCreateForm(EMPTY_FORM);
@@ -386,7 +395,7 @@ const [savingBalance, setSavingBalance] = useState(false);
           >
             <UserPlus className="h-4 w-4" />
             إضافة عميل
-          </button>
+          </button>}
         </header>
 
         {/* Summary */}
@@ -606,7 +615,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                           <p className="mt-1 text-page-caption font-medium text-page-muted">تاريخ التسجيل: {formatDate(selectedCustomer.created_at)}</p>
                         </div>
                       </div>
-                      {!isBaseCashCustomer && (
+                      {!isBaseCashCustomer && (canManage || hasPermission('DELETE_CUSTOMERS')) && (
                         <button
                           type="button"
                           onClick={() => setDeletingTarget(selectedCustomer)}
@@ -630,7 +639,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                         <label className="mb-1.5 block text-page-label font-bold text-page-muted">اسم العميل</label>
                         <input
                           type="text"
-                          disabled={isBaseCashCustomer}
+                          disabled={isBaseCashCustomer || !canEdit}
                           value={sideForm.name}
                           onChange={(e) => setSideForm((p) => ({ ...p, name: e.target.value }))}
                           className="h-10 w-full rounded-xl border border-page-border bg-page-subtle px-3 text-xs font-bold text-page-text outline-none transition placeholder:text-page-muted focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
@@ -641,7 +650,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                           <label className="mb-1.5 block text-page-label font-bold text-page-muted">رقم الهاتف</label>
                           <input
                             type="text"
-                            disabled={isBaseCashCustomer}
+                            disabled={isBaseCashCustomer || !canEdit}
                             value={sideForm.phone}
                             onChange={(e) => setSideForm((p) => ({ ...p, phone: e.target.value }))}
                             placeholder="غير محدد"
@@ -652,7 +661,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                           <label className="mb-1.5 block text-page-label font-bold text-page-muted">العنوان</label>
                           <input
                             type="text"
-                            disabled={isBaseCashCustomer}
+                            disabled={isBaseCashCustomer || !canEdit}
                             value={sideForm.address}
                             onChange={(e) => setSideForm((p) => ({ ...p, address: e.target.value }))}
                             placeholder="المنطقة أو الحي"
@@ -663,7 +672,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                       <label className={`flex items-start gap-2.5 rounded-xl border px-3 py-3 ${isBaseCashCustomer ? 'cursor-not-allowed border-page-border bg-page-subtle opacity-60' : 'cursor-pointer border-page-border bg-page-subtle hover:border-page-accent'}`}>
                         <input
                           type="checkbox"
-                          disabled={isBaseCashCustomer}
+                          disabled={isBaseCashCustomer || !canEdit}
                           checked={sideForm.is_permanent}
                           onChange={(e) => setSideForm((p) => ({ ...p, is_permanent: e.target.checked }))}
                           className="mt-0.5 h-4 w-4 rounded border-page-border text-page-accent-text focus:ring-page-accent"
@@ -673,7 +682,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                           <span className="mt-0.5 block text-page-caption leading-5 text-page-muted">لإدارة الذمم والبيع الآجل وكشف الحساب</span>
                         </span>
                       </label>
-                      {!isBaseCashCustomer && (
+                      {!isBaseCashCustomer && canEdit && (
                         <button
                           type="submit"
                           disabled={savingInfo}
@@ -704,7 +713,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                         <p className="text-page-caption font-bold text-page-muted">الرصيد الفعلي الحالي</p>
                         <div className="mt-1 flex items-baseline gap-1.5">
                           <span className={`text-[length:calc(var(--app-font-size)*26/14)] font-black leading-none tabular-nums ${balanceTone.text}`}>
-                            {loadingBalance ? '...' : formatMoney(currentBalance)}
+                            {loadingBalance ? '...' : balanceUnavailable ? 'تعذرت قراءة الرصيد' : formatMoney(currentBalance)}
                           </span>
                           <span className="text-page-caption font-extrabold text-page-muted">د.ع</span>
                         </div>
@@ -717,7 +726,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                           <input
                             type="number"
                             step="any"
-                            disabled={loadingBalance || savingBalance}
+                            disabled={balanceUnavailable || !canSetBalance || loadingBalance || savingBalance}
                             value={balanceInput}
                             onChange={(e) => setBalanceInput(e.target.value)}
                             placeholder="0"
@@ -725,7 +734,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                           />
                           <button
                             type="button"
-                            disabled={loadingBalance || savingBalance}
+                            disabled={balanceUnavailable || !canSetBalance || loadingBalance || savingBalance}
                             onClick={handleSaveBalance}
                             className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-page-accent px-4 text-xs font-extrabold text-page-on-accent transition hover:bg-page-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                           >
@@ -811,7 +820,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                 <label className="mb-1.5 block text-xs font-extrabold text-page-secondary">اسم العميل <span className="text-page-danger">*</span></label>
                 <input
                   type="text"
-                  value={createForm.name}
+                  maxLength={150} value={createForm.name}
                   onChange={(e) => setCreateForm((p) => ({ ...p, name: e.target.value }))}
                   placeholder="اكتب اسم العميل الكامل"
                   autoFocus
@@ -823,7 +832,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                   <label className="mb-1.5 block text-xs font-extrabold text-page-secondary">رقم الهاتف</label>
                   <input
                     type="text"
-                    value={createForm.phone}
+                    maxLength={50} value={createForm.phone}
                     onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))}
                     placeholder="07xxxxxxxxx"
                     className="h-11 w-full rounded-xl border border-page-border bg-page-subtle px-3.5 tabular-nums text-sm font-bold text-page-text outline-none transition placeholder:font-medium placeholder:text-page-muted focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"
@@ -833,7 +842,7 @@ const [savingBalance, setSavingBalance] = useState(false);
                   <label className="mb-1.5 block text-xs font-extrabold text-page-secondary">العنوان</label>
                   <input
                     type="text"
-                    value={createForm.address}
+                    maxLength={255} value={createForm.address}
                     onChange={(e) => setCreateForm((p) => ({ ...p, address: e.target.value }))}
                     placeholder="المنطقة أو الحي"
                     className="h-11 w-full rounded-xl border border-page-border bg-page-subtle px-3.5 text-sm font-medium text-page-text outline-none transition placeholder:text-page-muted focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { NAV_ITEMS } from './navigation';
+import { NAV_ITEMS, canOpenPage } from './navigation';
 import { useTheme } from './ThemeContext';
-import { hasPermission } from '../../utils/permissionHelper';
+
 import { getSystemHealth } from '../../api/settings/systemSettingsApi';
 import { PanelRightClose, PanelRightOpen, ChevronDown } from 'lucide-react';
 
@@ -94,13 +94,13 @@ export default function Sidebar({ activeTab, setActiveTab, isCollapsed, setIsCol
   };
 
 const filteredNavItems = NAV_ITEMS.reduce((acc, item) => {
-    if (item.permission && !hasPermission(item.permission)) {
+    if (!item.children && !canOpenPage(item.id)) {
       return acc;
     }
 
     if (item.children && item.children.length > 0) {
       const allowedChildren = item.children.filter(
-        (child) => !child.permission || hasPermission(child.permission)
+        (child) => canOpenPage(child.id)
       );
 
       if (allowedChildren.length === 0) {

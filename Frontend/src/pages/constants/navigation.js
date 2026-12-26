@@ -1,3 +1,4 @@
+import { hasPermission } from '../../utils/permissionHelper';
 import { 
   Home, 
   ShoppingCart, 
@@ -25,10 +26,10 @@ export const NAV_ITEMS = [
   path: '/warehouse',
   defaultChildPath: '/warehouse',
   icon: Warehouse,
-  permission: 'VIEW_WAREHOUSES',
+
   children: [
     {
-      id: 'warehouse',
+      id: 'warehouse', permission: 'VIEW_WAREHOUSES',
       title: 'عرض الكل',
       path: '/warehouse',
       icon: Warehouse,
@@ -56,7 +57,7 @@ export const NAV_ITEMS = [
     path: '/item', 
     icon: Package,
     children: [
-      { id: 'item', title: 'عرض الكل', path: '/item' },
+      { id: 'item', title: 'عرض الكل', permission: 'VIEW_ITEMS', path: '/item' },
       { id: 'item-add', title: 'إضافة مادة', path: '/item/add', permission: 'ADD_ITEMS' },
     ]
   },
@@ -82,7 +83,6 @@ export const NAV_ITEMS = [
   path: '/users',
   defaultChildPath: '/users',
   icon: UserCheck,
-  permission: 'VIEW_USERS',
   children: [
     {
       id: 'users',
@@ -98,5 +98,20 @@ export const NAV_ITEMS = [
     },
   ],
 },
+  { id: 'customers', title: 'العملاء', path: '/customers', icon: Users, permission: 'VIEW_CUSTOMERS' },
   { id: 'settings', title: 'الإعدادات', shortcut: 'F10', path: '/settings', icon: Settings,  permission: 'MANAGE_SETTINGS', },
 ];
+const grants = Object.fromEntries(NAV_ITEMS.flatMap(item => [item, ...(item.children || [])])
+  .filter(item => item.permission).map(item => [item.id, [item.permission]]));
+Object.assign(grants, {
+  warehouse: ['VIEW_WAREHOUSES','MANAGE_WAREHOUSES'],
+  units: ['MANAGE_CATEGORIES','MANAGE_UNITS'],
+  suppliers: ['VIEW_SUPPLIERS','MANAGE_SUPPLIERS'],
+  customers: ['VIEW_CUSTOMERS','MANAGE_CUSTOMERS'],
+  item: ['VIEW_ITEMS','ADD_ITEMS','EDITE_ITEMS','EDIT_ITEMS','DELETE_ITEMS'],
+  'receipt-vouchers-list': ['CREATE_VOUCHER','VIEW_VOUCHERS','VIEW_REPORTS'],
+  sales: ['CREATE_SALE','VIEW_SALES_LIST','EDIT_SALE'],
+});
+export function canOpenPage(id) {
+  return !grants[id] || grants[id].some(hasPermission);
+}

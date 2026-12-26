@@ -1,9 +1,10 @@
+import PasswordButton from './PasswordButton';
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import RefreshButton from './RefreshButton';
 import { Sun, Moon, X, Minus, Square, LogOut, ShieldAlert, Database } from 'lucide-react';
 import { useTheme } from './ThemeContext';
-import { clearStoredUser, getStoredUser } from '../../api/session';
+import { getStoredUser } from '../../api/session';
 import { getSystemSettings, runBackupNow } from '../../api/settings/systemSettingsApi';
 
 const controls = window.axonWindow;
@@ -59,7 +60,7 @@ const EXIT_INITIAL = {
   info: null, // { path, lastAt, loadFailed }
 };
 
-export default function Header({ activeTab }) {
+export default function Header({ activeTab, onLogout }) {
   const [time, setTime] = useState('');
   const [date, setDate] = useState('');
   const { theme, currentThemeKey, toggleTheme, updateAppearance } = useTheme();
@@ -187,18 +188,6 @@ export default function Header({ activeTab }) {
     updateAppearance(settings);
   };
 
-  const handleLogout = () => {
-    // حذف بيانات الجلسة عبر دالة الـ session المخصصة
-    clearStoredUser();
-
-    // مسح أي قيم مخزنة احتياطياً في الـ localStorage
-    localStorage.removeItem('token');
-    localStorage.removeItem('userRole');
-
-    // إعادة تحميل التطبيق ليعود تلقائياً إلى صفحة الـ Login
-    window.location.reload();
-  };
-
   const storedData = (typeof getStoredUser === 'function' ? getStoredUser() : null) || {};
   const user = storedData.user || storedData;
 
@@ -256,8 +245,10 @@ export default function Header({ activeTab }) {
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
+            <PasswordButton onLogout={onLogout} />
             <button
-              onClick={handleLogout}
+              type="button"
+              onClick={onLogout}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-rose-400 hover:text-white hover:bg-rose-600 transition-all duration-150 cursor-pointer"
               title="تسجيل الخروج"
             >

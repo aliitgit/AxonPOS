@@ -603,7 +603,7 @@ export default function SuppliersPage({ onItemLookupDone }) {
                     type="text"
                     required
                     autoFocus
-                    value={formData.name}
+                    maxLength={150} value={formData.name}
                     onChange={(event) =>
                       setFormData({ ...formData, name: event.target.value })
                     }
@@ -622,7 +622,7 @@ export default function SuppliersPage({ onItemLookupDone }) {
                   <input
                     type="tel"
                     dir="ltr"
-                    value={formData.phone}
+                    maxLength={50} value={formData.phone}
                     onChange={(event) =>
                       setFormData({ ...formData, phone: event.target.value })
                     }
@@ -640,7 +640,7 @@ export default function SuppliersPage({ onItemLookupDone }) {
                   <MapPin className={`pointer-events-none absolute right-3.5 top-3.5 h-4 w-4 ${theme.textSecondary}`} />
                   <textarea
                     rows={2}
-                    value={formData.address}
+                    maxLength={255} value={formData.address}
                     onChange={(event) =>
                       setFormData({ ...formData, address: event.target.value })
                     }

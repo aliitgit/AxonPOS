@@ -1,5 +1,6 @@
 import { usePageData } from '../constants/pageRefresh';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getStoredUser } from '../../api/session';
 import { getItems, getItemByBarcode } from '../../api/items/itemapi';
 import { getCategories } from '../../api/categoriesapi/categoriesapi';
 import { getCustomers } from '../../api/customers/customersapi';
@@ -19,7 +20,7 @@ import DuplicateItemModal from './PosModals/DuplicateItemModal';
 import BarcodeErrorModal from './PosModals/BarcodeErrorModal';
 
 const POS_SETTINGS_KEY = 'matri-pos-settings';
-const POS_TABS_STORAGE_KEY = 'matri-pos-active-tabs-v1';
+const tabsStorageKey = () => 'matri-pos-active-tabs-v1:' + getStoredUser()?.id;
 
 const DEFAULT_SETTINGS = {
   cardSize: 'medium',
@@ -104,8 +105,9 @@ const getCurrentStock = (item) => {
   return null; // إذا لم يوجد أي حقل مخزون معروف
 };
 
-const getLineTotal = (line) =>
-  Math.max(0, numberValue(line.price) * numberValue(line.qty) - numberValue(line.discount));
+const roundAmount = value => Math.round(value * 10000) / 10000;
+const lineGross = line => roundAmount(numberValue(line.price) * numberValue(line.qty));
+const getLineTotal = line => roundAmount(Math.max(0, lineGross(line) - numberValue(line.discount)));
 
 // بصمة محتوى تبويب تعديل فاتورة؛ اختلافها عن البصمة الأصلية = توجد تعديلات غير محفوظة
 const getEditSignature = (tab) => JSON.stringify([
@@ -134,7 +136,7 @@ const getStoredSettings = () => {
 
 const getStoredTabs = () => {
   try {
-    const stored = window.localStorage.getItem(POS_TABS_STORAGE_KEY);
+    const stored = window.localStorage.getItem(tabsStorageKey());
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -313,7 +315,7 @@ const warehouseItems = useMemo(() => {
   useEffect(() => {
     try {
       // قوائم العرض (الفواتير القديمة) لا تُحفظ في التخزين المحلي
-      window.localStorage.setItem(POS_TABS_STORAGE_KEY, JSON.stringify(tabs.filter((t) => t.mode !== 'viewing' && t.mode !== 'editingSale')));
+      window.localStorage.setItem(tabsStorageKey(), JSON.stringify(tabs.filter((t) => t.mode !== 'viewing' && t.mode !== 'editingSale')));
     } catch {
       // تجاهل
     }
@@ -684,14 +686,14 @@ if (!isActiveItem) return false;
     });
   }, [items, activeWarehouseId, selectedCatID, searchQuery]);
 
-  const subtotal = useMemo(() => cart.reduce((sum, line) => sum + numberValue(line.price) * numberValue(line.qty), 0), [cart]);
+  const subtotal = useMemo(() => cart.reduce((sum, line) => roundAmount(sum + lineGross(line)), 0), [cart]);
   // 1. تعريف حالات خصم الفاتورة
   const [invoiceDiscountValue, setInvoiceDiscountValue] = useState('');
   const [invoiceDiscountType, setInvoiceDiscountType] = useState('fixed'); // 'fixed' | 'percent'
 
   // 2. حساب الخصم الإضافي والصافي النهائي بعد الخصم
   const itemsTotalBeforeInvoiceDiscount = useMemo(
-    () => cart.reduce((sum, line) => sum + getLineTotal(line), 0),
+    () => cart.reduce((sum, line) => roundAmount(sum + getLineTotal(line)), 0),
     [cart]
   );
 
@@ -705,14 +707,14 @@ if (!isActiveItem) return false;
 
   const discountTotal = useMemo(() => {
     const linesDiscount = cart.reduce(
-      (sum, line) => sum + Math.min(numberValue(line.discount), numberValue(line.price) * numberValue(line.qty)),
+      (sum, line) => sum + Math.min(numberValue(line.discount), lineGross(line)),
       0
     );
-    return linesDiscount + invoiceDiscountAmount;
+    return roundAmount(linesDiscount + invoiceDiscountAmount);
   }, [cart, invoiceDiscountAmount]);
 
   // هذا هو الصافي النهائي الذي سيذهب لـ PaymentModal و completeSale
-  const totalAmount = Math.max(0, itemsTotalBeforeInvoiceDiscount - invoiceDiscountAmount);
+  const totalAmount = roundAmount(Math.max(0, subtotal - discountTotal));
   // const totalAmount = useMemo(() => cart.reduce((sum, line) => sum + getLineTotal(line), 0), [cart]);
   const totalQuantity = useMemo(() => cart.reduce((sum, line) => sum + numberValue(line.qty), 0), [cart]);
 

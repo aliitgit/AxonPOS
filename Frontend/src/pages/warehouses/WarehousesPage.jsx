@@ -73,7 +73,7 @@ const getAvatarTone = (seed = '') => {
   return tones[value % tones.length];
 };
 
-export default function WarehousesPage() {
+export default function WarehousesPage({ onItemLookupDone }) {
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -82,7 +82,7 @@ export default function WarehousesPage() {
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
 
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(Boolean(onItemLookupDone));
   const [editingWarehouse, setEditingWarehouse] = useState(null);
   const [formData, setFormData] = useState(initialFormData);
 
@@ -164,6 +164,7 @@ export default function WarehousesPage() {
 
   const handleCloseModal = () => {
     if (saving) return;
+    if (onItemLookupDone) return onItemLookupDone();
     setIsModalOpen(false);
     setEditingWarehouse(null);
   };
@@ -195,7 +196,8 @@ export default function WarehousesPage() {
         await updateWarehouse(editingWarehouse, payload);
         showToast('تم تحديث بيانات المخزن بنجاح.');
       } else {
-        await createWarehouse(payload);
+        const result = await createWarehouse(payload);
+        if (onItemLookupDone) return onItemLookupDone({ ...payload, id: result.id });
         showToast('تمت إضافة المخزن الجديد بنجاح.');
       }
 
@@ -655,7 +657,7 @@ export default function WarehousesPage() {
                     type="text"
                     required
                     autoFocus
-                    value={formData.name}
+                    maxLength={150} value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     placeholder="مثال: المستودع الرئيسي"
                     className="h-11 w-full rounded-xl border border-page-border bg-page-subtle px-3.5 text-sm text-page-text outline-none transition focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"
@@ -668,7 +670,7 @@ export default function WarehousesPage() {
                   </label>
                   <input
                     type="text"
-                    value={formData.code}
+                    maxLength={50} value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value })}
                     placeholder="مثال: WH-01"
                     className="h-11 w-full rounded-xl border border-page-border bg-page-subtle px-3.5 tabular-nums text-sm text-page-text outline-none transition focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"
@@ -683,7 +685,7 @@ export default function WarehousesPage() {
                   </label>
                   <input
                     type="text"
-                    value={formData.manager_name}
+                    maxLength={100} value={formData.manager_name}
                     onChange={(e) => setFormData({ ...formData, manager_name: e.target.value })}
                     placeholder="اسم المسؤول المباشر"
                     className="h-11 w-full rounded-xl border border-page-border bg-page-subtle px-3.5 text-sm text-page-text outline-none transition focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"
@@ -697,7 +699,7 @@ export default function WarehousesPage() {
                   <input
                     type="tel"
                     dir="ltr"
-                    value={formData.phone}
+                    maxLength={50} value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="07xx xxx xxxx"
                     className="h-11 w-full rounded-xl border border-page-border bg-page-subtle px-3.5 text-left tabular-nums text-sm text-page-text outline-none transition focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"
@@ -711,7 +713,7 @@ export default function WarehousesPage() {
                 </label>
                 <textarea
                   rows={2}
-                  value={formData.address}
+                  maxLength={255} value={formData.address}
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                   placeholder="عنوان المخزن أو الفرع بالتفصيل..."
                   className="w-full resize-y rounded-xl border border-page-border bg-page-subtle p-3 text-sm text-page-text outline-none transition focus:border-page-accent focus:bg-page-panel focus:ring-4 focus:ring-page-accent-soft"

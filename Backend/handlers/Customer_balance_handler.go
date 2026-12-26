@@ -30,7 +30,7 @@ func GetCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			log.Printf("GetCustomerBalanceHandler: %v", err)
+			log.Printf("GetCustomerBalanceHandler: %T", err)
 			saleJSONError(w, http.StatusInternalServerError, "تعذر جلب رصيد الزبون")
 			return
 		}

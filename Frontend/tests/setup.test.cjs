@@ -120,9 +120,13 @@ test('update checks, downloaded state and local log use selected storage', async
   const { EventEmitter } = require('node:events');
   const { createUpdater } = require('../updater.cjs');
   const updater = new EventEmitter();
+  updater.setFeedURL = feed => assert.equal(feed.repo, 'AxonPOS');
+  updater.installerPath = path.join(paths.getLogsPath(), 'sample.exe');
+  fs.writeFileSync(updater.installerPath, 'installer');
+  const sha512 = require('node:crypto').createHash('sha512').update('installer').digest('base64');
   updater.checkForUpdates = async () => {
     updater.emit('checking-for-update');
-    updater.emit('update-downloaded', { version: '2.0.0' });
+    updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: updater.installerPath, files: [{ url: 'sample.exe', sha512 }] });
     return {};
   };
   const logPath = path.join(paths.getLogsPath(), 'updater.log');
@@ -135,5 +139,9 @@ test('update checks, downloaded state and local log use selected storage', async
     assert.equal(updates.snapshot().ready, true);
     assert.match(await updates.readLog(), /update-downloaded/);
     assert.ok(fs.existsSync(logPath));
+    fs.appendFileSync(updater.installerPath, 'unexpected');
+    assert.equal(updates.verifyOnQuit(), false);
+    assert.equal(updates.snapshot().ready, false);
+    assert.equal(updater.autoInstallOnAppQuit, false);
   }
 });

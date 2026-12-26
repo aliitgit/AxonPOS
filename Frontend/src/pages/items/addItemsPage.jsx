@@ -249,6 +249,7 @@ function SearchableSelect({
 }
 
 function PackagingCard({
+  onNewUnit,
   row,
   units,
   previousUnitName,
@@ -331,7 +332,9 @@ function PackagingCard({
 
       <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
        <Field label="اسم الوحدة" required error={error.unit} className={unitSpansFull ? 'sm:col-span-2' : ''}>
-  <SearchableSelect
+  <LookupSelect
+    addLabel="إضافة وحدة جديدة"
+    onAdd={!isEdit && onNewUnit ? () => onNewUnit(p.uid) : undefined}
     value={p.unitId}
     options={unitOptions}
     onChange={(value) => onChange(p.uid, 'unitId', value)}
@@ -573,7 +576,14 @@ export default function ItemsAddPage({
   usePageData(async (current) => {
     const loadList = async (request, key, setter) => {
       const response = await request();
-      if (current()) setter(extractList(response, key));
+      if (current()) {
+        const options = extractList(response, key).filter(o => o.is_active !== false || isEdit);
+        setter(options);
+        if (key === 'warehouses' && !isEdit) {
+          const main = options.find(w => w.is_main) || (options.length === 1 ? options[0] : null);
+          setGeneral(draft => draft.warehouseId || !main ? draft : { ...draft, warehouseId: String(main.id) });
+        }
+      }
     };
 
     const results = await Promise.allSettled([
@@ -729,9 +739,11 @@ setGeneral({
 
   const basicErrors = useMemo(() => {
     const errors = { name: '', minAlert: '' };
+    if (!general.warehouseId && !isEdit) errors.warehouse = 'اختر المخزن';
+    if (general.name.trim().length > 150) errors.name = 'الحد الأقصى 150 حرفاً';
     if (!general.name.trim()) errors.name = 'اسم المادة مطلوب';
     return errors;
-  }, [general]);
+  }, [general, isEdit]);
 
   const packagingErrors = useMemo(() => {
     const errors = { qty: '', packages: {} };
@@ -854,7 +866,7 @@ const payload = {
   supplier_id: general.supplierId ? Number(general.supplierId) : null,
   warehouse_id: general.warehouseId ? Number(general.warehouseId) : null,
   min_stock_alert: Number(general.minAlert) || 0,
-  notes: general.notes.trim() || null,
+  notes: general.notes.trim(),
   is_active: general.isActive,
   is_favorite: general.isFavorite,
   opening_quantity_base: Number.isFinite(totalBaseQuantity) ? totalBaseQuantity : 0,
@@ -902,7 +914,7 @@ const payload = {
 
   const addLookup = (moduleId, field, setOptions) => {
     onOpenLookup(moduleId, (record) => {
-      setOptions((options) => [...options, record]);
+      setOptions((options) => [...options.filter(o => o.id !== record.id), record]);
       setGeneral((draft) => ({ ...draft, [field]: String(record.id) }));
     });
   };
@@ -1014,7 +1026,7 @@ const payload = {
         <input
           autoFocus
           type="text"
-          name="name"
+          name="name" maxLength={150}
           value={general.name}
           onChange={handleGeneralChange}
           disabled={saving}
@@ -1026,7 +1038,7 @@ const payload = {
       <Field label={<span className="text-base sm:text-lg font-extrabold text-page-text">كود المادة</span>} hint="اختياري">
         <input
           type="text"
-          name="code"
+          name="code" maxLength={100}
           value={general.code || ''}
           onChange={handleGeneralChange}
           disabled={saving}
@@ -1081,7 +1093,7 @@ const payload = {
       <Field label={<span className="text-base sm:text-lg font-extrabold text-page-text">المورد الرئيسي</span>}>
         <LookupSelect
           addLabel="إضافة مورد جديد"
-          onAdd={onOpenLookup && hasPermission('VIEW_SUPPLIERS') && hasPermission('MANAGE_SUPPLIERS')
+          onAdd={onOpenLookup && hasPermission('MANAGE_SUPPLIERS')
             ? () => addLookup('suppliers', 'supplierId', setSuppliers)
             : undefined}
           value={general.supplierId}
@@ -1091,8 +1103,12 @@ const payload = {
           disabled={saving}
         />
       </Field>
-      <Field label={<span className="text-base sm:text-lg font-extrabold text-page-text">المخزن</span>} hint={isEdit ? 'مقفل بعد الإنشاء' : ''}>
-        <SearchableSelect
+      <Field label={<span className="text-base sm:text-lg font-extrabold text-page-text">المخزن</span>} required error={showErrors ? basicErrors.warehouse : ''} hint={isEdit ? 'مقفل بعد الإنشاء' : ''}>
+        <LookupSelect
+          addLabel="إضافة مخزن جديد"
+          onAdd={!isEdit && onOpenLookup && hasPermission('MANAGE_WAREHOUSES')
+            ? () => addLookup('warehouse', 'warehouseId', setWarehouses)
+            : undefined}
           value={general.warehouseId}
           options={selectOptions.warehouses}
           onChange={(value) => setGeneral((current) => ({ ...current, warehouseId: value }))}
@@ -1102,7 +1118,7 @@ const payload = {
       </Field>
       <Field label="ملاحظات المادة" hint="اختياري" className="md:col-span-2 xl:col-span-2">
         <textarea
-          name="notes"
+          name="notes" maxLength={500}
           rows={2}
           value={general.notes || ''}
           onChange={handleGeneralChange}
@@ -1216,6 +1232,12 @@ const payload = {
                       showErrors={showErrors}
                       smartPricing={smartPricing}
                       onChange={handlePackageChange}
+                      onNewUnit={onOpenLookup && (hasPermission('MANAGE_CATEGORIES') || hasPermission('MANAGE_UNITS'))
+                        ? (uid) => onOpenLookup('units', (record) => {
+                            setUnits(prev => [...prev.filter(u => u.id !== record.id), record]);
+                            handlePackageChange(uid, 'unitId', String(record.id));
+                          })
+                        : undefined}
                       onOpeningQtyChange={setOpeningQty}
                       onGenerateBarcode={handleGenerateBarcode}
                       onSetDefault={handleSetDefault}

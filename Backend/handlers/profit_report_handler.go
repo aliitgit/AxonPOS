@@ -59,7 +59,7 @@ func GetProfitReportHandler(db *sql.DB) http.HandlerFunc {
 				ORDER BY display_name ASC
 			`)
 			if err != nil {
-				log.Printf("GetProfitReportHandler customers error: %v", err)
+				log.Printf("GetProfitReportHandler customers error: %T", err)
 			} else {
 				defer custRows.Close()
 				for custRows.Next() {
@@ -78,7 +78,7 @@ func GetProfitReportHandler(db *sql.DB) http.HandlerFunc {
 				ORDER BY display_name ASC
 			`)
 			if err != nil {
-				log.Printf("GetProfitReportHandler users error: %v", err)
+				log.Printf("GetProfitReportHandler users error: %T", err)
 			} else {
 				defer userRows.Close()
 				for userRows.Next() {
@@ -147,6 +147,7 @@ func GetProfitReportHandler(db *sql.DB) http.HandlerFunc {
 				CAST(COALESCE(SUM(
 					CASE
 						WHEN si.id IS NULL OR si.is_deleted = 1 THEN 0
+						WHEN si.unit_cost_at_sale IS NOT NULL THEN si.unit_cost_at_sale * si.quantity
 						ELSE
 							COALESCE(NULLIF(ip.cost_price, 0), ip.purchase_price, 0)
 							* (
@@ -161,7 +162,7 @@ func GetProfitReportHandler(db *sql.DB) http.HandlerFunc {
 			LEFT JOIN dbo.Users u ON u.id = s.created_by
 			LEFT JOIN dbo.casherSaleItems si ON si.sale_id = s.id AND si.is_deleted = 0
 			LEFT JOIN dbo.item_packagings ip ON ip.id = si.packaging_id
-			WHERE s.is_deleted = 0
+			WHERE s.is_deleted = 0 ` + saleScope + `
 			  AND CAST(s.invoice_date AS DATETIME2) >= @p1
 			  AND CAST(s.invoice_date AS DATETIME2) <= @p2
 			  AND (@p3 IS NULL OR COALESCE(s.customer_id, 1) = @p3)
@@ -182,9 +183,9 @@ func GetProfitReportHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY s.invoice_date DESC, s.id DESC
 		`
 
-		rows, err := db.QueryContext(r.Context(), query, fromDate, toDate, customerIDFilter, userIDFilter)
+		rows, err := db.QueryContext(r.Context(), query, fromDate, toDate, customerIDFilter, userIDFilter, scopeUser(r))
 		if err != nil {
-			log.Printf("GetProfitReportHandler query error: %v", err)
+			log.Printf("GetProfitReportHandler query error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -214,7 +215,7 @@ func GetProfitReportHandler(db *sql.DB) http.HandlerFunc {
 				&it.TotalSales,
 				&it.TotalCost,
 			); err != nil {
-				log.Printf("GetProfitReportHandler scan error: %v", err)
+				log.Printf("GetProfitReportHandler scan error: %T", err)
 				continue
 			}
 			if createdBy.Valid {

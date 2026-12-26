@@ -34,7 +34,7 @@ func CreateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 
 		var req models.CreateReceiptVoucherRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			voucherJSONError(w, http.StatusBadRequest, "بيانات الطلب غير صالحة: "+err.Error())
+			voucherJSONError(w, http.StatusBadRequest, "بيانات الطلب غير صالحة")
 			return
 		}
 
@@ -42,13 +42,20 @@ func CreateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 			voucherJSONError(w, http.StatusBadRequest, "يرجى اختيار زبون صحيح (لا يمكن إصدار سند قبض للزبون النقدي)")
 			return
 		}
-		if req.ReceivedAmount <= 0 {
+		if !optionalText(w, &req.VoucherNumber, 50, "رقم السند") || !optionalText(w, &req.PaymentMethod, 30, "طريقة الدفع") || !optionalText(w, req.Notes, 500, "الملاحظات") {
+			return
+		}
+		if req.ReceivedAmount <= 0 || !decimal4(req.ReceivedAmount) {
 			voucherJSONError(w, http.StatusBadRequest, "مبلغ القبض يجب أن يكون أكبر من صفر")
 			return
 		}
 
 		parsedDate, err := time.Parse("2006-01-02", strings.TrimSpace(req.VoucherDate))
 		if err != nil {
+			if req.VoucherDate != "" {
+				voucherJSONError(w, 400, "تاريخ السند غير صالح")
+				return
+			}
 			parsedDate = time.Now()
 		}
 		voucherDateStr := parsedDate.Format("2006-01-02")
@@ -72,6 +79,9 @@ func CreateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
 
 		// 1. جلب اسم المستخدم القابض (إن وجد)
 		var collectorName *string
@@ -89,7 +99,7 @@ func CreateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 				voucherJSONError(w, http.StatusNotFound, "الزبون غير موجود")
 				return
 			}
-			log.Printf("CreateReceiptVoucher resolve customer error: %v", err)
+			log.Printf("CreateReceiptVoucher resolve customer error: %T", err)
 			voucherJSONError(w, http.StatusInternalServerError, "فشل التحقق من حساب الزبون")
 			return
 		}
@@ -98,24 +108,24 @@ func CreateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 		remainingBalance := previousBalance - req.ReceivedAmount
 
 		// 3. توليد أو التحقق من رقم السند
-// 3. توليد أو التحقق من رقم السند (تصاعدي من 1 بدون أي زوائد)
-voucherNum := strings.TrimSpace(req.VoucherNumber)
-if voucherNum == "" {
-	var nextSeq int64
-	err = tx.QueryRow(`
+		// 3. توليد أو التحقق من رقم السند (تصاعدي من 1 بدون أي زوائد)
+		voucherNum := strings.TrimSpace(req.VoucherNumber)
+		if voucherNum == "" {
+			var nextSeq int64
+			err = tx.QueryRow(`
 		SELECT ISNULL(MAX(TRY_CAST(LTRIM(RTRIM(voucher_number)) AS BIGINT)), 0) + 1
 		FROM dbo.receiptVouchers WITH (UPDLOCK, HOLDLOCK)
 		WHERE TRY_CAST(LTRIM(RTRIM(voucher_number)) AS BIGINT) IS NOT NULL
 	`).Scan(&nextSeq)
-	if err != nil {
-		voucherJSONError(w, http.StatusInternalServerError, "فشل توليد رقم سند القبض")
-		return
-	}
-	if nextSeq < 1 {
-		nextSeq = 1
-	}
-	voucherNum = strconv.FormatInt(nextSeq, 10)
-}
+			if err != nil {
+				voucherJSONError(w, http.StatusInternalServerError, "فشل توليد رقم سند القبض")
+				return
+			}
+			if nextSeq < 1 {
+				nextSeq = 1
+			}
+			voucherNum = strconv.FormatInt(nextSeq, 10)
+		}
 
 		var dupCount int
 		if err = tx.QueryRow(`
@@ -132,7 +142,9 @@ if voucherNum == "" {
 		// 4. تسجيل قيد PAYMENT في dbo.customerLedger وتحديث dbo.customerAccounts
 		noteText := fmt.Sprintf("سند قبض رقم %s", voucherNum)
 		if req.Notes != nil && strings.TrimSpace(*req.Notes) != "" {
-			noteText = fmt.Sprintf("سند قبض رقم %s — %s", voucherNum, strings.TrimSpace(*req.Notes))
+			if full := fmt.Sprintf("سند قبض رقم %s — %s", voucherNum, strings.TrimSpace(*req.Notes)); fits(full, 300) {
+				noteText = full
+			}
 		}
 
 		var ledgerEntryID int64
@@ -155,7 +167,7 @@ if voucherNum == "" {
 			collectorID,
 		).Scan(&ledgerEntryID)
 		if err != nil {
-			log.Printf("CreateReceiptVoucher ledger error: %v", err)
+			log.Printf("CreateReceiptVoucher ledger error: %T", err)
 			voucherJSONError(w, http.StatusInternalServerError, "فشل تسجيل قيد القبض في دفتر الحسابات")
 			return
 		}
@@ -199,8 +211,8 @@ if voucherNum == "" {
 			collectorName,
 		).Scan(&voucherID)
 		if err != nil {
-			log.Printf("CreateReceiptVoucher insert error: %v", err)
-			voucherJSONError(w, http.StatusInternalServerError, "فشل حفظ سند القبض: "+err.Error())
+			log.Printf("CreateReceiptVoucher insert error: %T", err)
+			voucherJSONError(w, http.StatusInternalServerError, "فشل حفظ سند القبض")
 			return
 		}
 
@@ -297,9 +309,9 @@ func GetReceiptVouchersHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY rv.voucher_date DESC, rv.id DESC
 		`, strings.Join(where, " AND "))
 
-		rows, err := db.Query(query, args...)
+		rows, err := db.QueryContext(r.Context(), query, args...)
 		if err != nil {
-			log.Printf("GetReceiptVouchers query error: %v", err)
+			log.Printf("GetReceiptVouchers query error: %T", err)
 			voucherJSONError(w, http.StatusInternalServerError, "تعذر جلب سندات القبض")
 			return
 		}
@@ -398,6 +410,9 @@ func CancelReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 			Reason string `json:"reason"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if !optionalText(w, &body.Reason, 300, "سبب الإلغاء") {
+			return
+		}
 
 		var userIDPtr *int
 		if uid := r.Context().Value("user_id"); uid != nil {
@@ -412,6 +427,9 @@ func CancelReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
 
 		var (
 			voucherNumber  string
@@ -446,7 +464,9 @@ func CancelReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 		// عكس مبلغ القبض كمدين (debit = receivedAmount) في دفتر الزبون لإرجاع الرصيد السابق
 		cancelNote := fmt.Sprintf("إلغاء سند قبض رقم %s", voucherNumber)
 		if strings.TrimSpace(body.Reason) != "" {
-			cancelNote += " — السبب: " + strings.TrimSpace(body.Reason)
+			if full := cancelNote + " — السبب: " + strings.TrimSpace(body.Reason); fits(full, 300) {
+				cancelNote = full
+			}
 		}
 
 		if err := appendLedgerEntry(
@@ -491,7 +511,6 @@ func CancelReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 	}
 }
 
-
 func UpdateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -523,7 +542,10 @@ func UpdateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 			voucherJSONError(w, http.StatusBadRequest, "بيانات التعديل غير صالحة")
 			return
 		}
-		if req.ReceivedAmount <= 0 {
+		if !optionalText(w, &req.VoucherNumber, 50, "رقم السند") || !optionalText(w, &req.PaymentMethod, 30, "طريقة الدفع") || !optionalText(w, req.Notes, 500, "الملاحظات") {
+			return
+		}
+		if req.ReceivedAmount <= 0 || !decimal4(req.ReceivedAmount) {
 			voucherJSONError(w, http.StatusBadRequest, "مبلغ القبض يجب أن يكون أكبر من صفر")
 			return
 		}
@@ -541,6 +563,9 @@ func UpdateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
 
 		var (
 			oldNumber   string
@@ -592,6 +617,10 @@ func UpdateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 
 		newDate := strings.TrimSpace(req.VoucherDate)
 		if _, parseErr := time.Parse("2006-01-02", newDate); parseErr != nil || newDate == "" {
+			if newDate != "" {
+				voucherJSONError(w, 400, "تاريخ السند غير صالح")
+				return
+			}
 			newDate = oldDate
 		}
 
@@ -612,7 +641,7 @@ func UpdateReceiptVoucherHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		// تسوية الفارق المالي في دفتر الحساب ورصيد الزبون
-// تسوية الفارق المالي في دفتر الحساب ورصيد الزبون
+		// تسوية الفارق المالي في دفتر الحساب ورصيد الزبون
 		diff := req.ReceivedAmount - oldAmount
 		if diff != 0 {
 			permCustomer, err := getActivePermanentCustomer(tx, &customerID)

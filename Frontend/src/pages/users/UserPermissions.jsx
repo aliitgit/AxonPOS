@@ -25,7 +25,6 @@ import {
 } from '../../api/permissions/permissionsapi';
 import {
   getUserWarehouses,
-  updateUserWarehouses,
 } from '../../api/warehouses/userwarehousesapi';
 import ThemedPage from '../constants/ThemedPage';
 
@@ -346,7 +345,6 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
 
     setSaving(true);
     setSaveFeedback(null);
-    let permissionsSaved = false;
     const roleId = isAdmin ? 1 : 2;
 
     try {
@@ -354,20 +352,13 @@ function PermissionsEditor({ user, onClose, onRoleSaved, onSaveSuccess }) {
         userId,
         role_id: roleId,
         permissions: effectivePermissions,
-      });
-      permissionsSaved = true;
-      onRoleSaved?.(roleId);
-
-      await updateUserWarehouses({
-        user_id: userId,
         warehouse_ids: effectiveWarehouses,
       });
+      onRoleSaved?.(roleId);
     } catch {
       setSaveFeedback({
         error: true,
-        message: permissionsSaved
-          ? 'تم حفظ الدور وصلاحيات النظام، لكن تعذّر حفظ الوصول إلى المخازن. حاول الحفظ مرة أخرى.'
-          : 'تعذّر إكمال حفظ الصلاحيات. حاول مرة أخرى.',
+        message: 'تعذّر إكمال حفظ الصلاحيات. حاول مرة أخرى.',
       });
       return;
     } finally {

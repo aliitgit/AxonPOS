@@ -12,6 +12,8 @@ export const setupService = {
   getStatus: () => call('getStatus'),
   selectFolder: () => call('selectFolder'),
   validatePath: path => call('validatePath', path),
-  initialize: path => call('initialize', path),
+  checkDatabase: retry => call('checkDatabase', retry),
+  createShortcut: () => call('createShortcut'),
+  initialize: (path, cleanup) => call('initialize', path, cleanup),
   recoverPath: path => call('recoverPath', path),
 };

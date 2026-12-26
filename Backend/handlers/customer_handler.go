@@ -17,14 +17,15 @@ import (
 func GetCustomersHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := `
-			SELECT id, name, phone, address, is_permanent, is_deleted, created_at 
+			SELECT TOP 501 id, name, phone, address, is_permanent, is_deleted, created_at
 			FROM Customers 
-			WHERE is_deleted = 0 
+			WHERE is_deleted = 0 AND id>@p1
 			ORDER BY id ASC
 		`
-		rows, err := db.Query(query)
+		cursor, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+		rows, err := db.QueryContext(r.Context(), query, cursor)
 		if err != nil {
-			http.Error(w, "فشل في جلب الزبائن: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في جلب الزبائن", http.StatusInternalServerError)
 			return
 		}
 		defer rows.Close()
@@ -56,11 +57,20 @@ func GetCustomersHandler(db *sql.DB) http.HandlerFunc {
 
 			customers = append(customers, c)
 		}
+		if rows.Err() != nil {
+			w.WriteHeader(500)
+			return
+		}
+		cursor = 0
+		if len(customers) > 500 {
+			customers = customers[:500]
+			cursor = customers[499].ID
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"success":   true,
-			"customers": customers,
+			"customers": customers, "next_cursor": cursor,
 		})
 	}
 }
@@ -80,8 +90,7 @@ func CreateCustomerHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if req.Name == "" {
-			http.Error(w, "اسم الزبون مطلوب", http.StatusBadRequest)
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Phone, 50, "رقم الهاتف") || !optionalText(w, req.Address, 255, "العنوان") {
 			return
 		}
 
@@ -93,9 +102,9 @@ func CreateCustomerHandler(db *sql.DB) http.HandlerFunc {
 
 		var newID int
 		var createdAt string
-		err := db.QueryRow(query, req.Name, req.Phone, req.Address, req.IsPermanent).Scan(&newID, &createdAt)
+		err := db.QueryRowContext(r.Context(), query, req.Name, req.Phone, req.Address, req.IsPermanent).Scan(&newID, &createdAt)
 		if err != nil {
-			http.Error(w, "فشل في حفظ الزبون: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حفظ الزبون", http.StatusInternalServerError)
 			return
 		}
 
@@ -136,16 +145,24 @@ func UpdateCustomerHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "بيانات الطلب غير صالحة", http.StatusBadRequest)
 			return
 		}
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Phone, 50, "رقم الهاتف") || !optionalText(w, req.Address, 255, "العنوان") {
+			return
+		}
 
 		query := `
 			UPDATE Customers 
 			SET name = @p1, phone = @p2, address = @p3, is_permanent = @p4 
 			WHERE id = @p5 AND is_deleted = 0
+ AND (@p4=1 OR NOT EXISTS(SELECT 1 FROM customerAccounts WITH(UPDLOCK,HOLDLOCK) WHERE customer_id=@p5 AND is_active=1 AND current_balance<>0))
 		`
 
-		_, err = db.Exec(query, req.Name, req.Phone, req.Address, req.IsPermanent, id)
+		result, err := db.ExecContext(r.Context(), query, req.Name, req.Phone, req.Address, req.IsPermanent, id)
 		if err != nil {
-			http.Error(w, "فشل تحديث الزبون: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل تحديث الزبون", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			customerWriteConflict(w, r, db, id)
 			return
 		}
 
@@ -173,10 +190,14 @@ func DeleteCustomerHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		query := `UPDATE Customers SET is_deleted = 1 WHERE id = @p1`
-		_, err = db.Exec(query, id)
+		query := `UPDATE Customers SET is_deleted = 1 WHERE id = @p1 AND is_deleted=0 AND NOT EXISTS(SELECT 1 FROM customerAccounts WITH(UPDLOCK,HOLDLOCK) WHERE customer_id=@p1 AND is_active=1 AND current_balance<>0)`
+		result, err := db.ExecContext(r.Context(), query, id)
 		if err != nil {
-			http.Error(w, "فشل حذف الزبون: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل حذف الزبون", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			customerWriteConflict(w, r, db, id)
 			return
 		}
 
@@ -187,7 +208,6 @@ func DeleteCustomerHandler(db *sql.DB) http.HandlerFunc {
 		})
 	}
 }
-
 
 // UpdateCustomerBalanceHandler يحدّث الرصيد الفعلي للزبون ويسجل قيد التسوية في دفتر الحسابات
 func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
@@ -230,6 +250,9 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		defer tx.Rollback()
+		if !reserve(w, r, tx) {
+			return
+		}
 
 		// التحقق من الزبون وتحويله لحساب دائمي تلقائياً إذا تم ضبط رصيد له
 		permCustomer, err := resolvePermanentCustomer(tx, &customerID, true, time.Now())
@@ -238,7 +261,7 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 				http.Error(w, "الزبون المحدد غير موجود", http.StatusNotFound)
 				return
 			}
-			log.Printf("UpdateCustomerBalance: resolve customer error: %v", err)
+			log.Printf("UpdateCustomerBalance: resolve customer error: %T", err)
 			http.Error(w, "فشل التحقق من حساب الزبون", http.StatusInternalServerError)
 			return
 		}
@@ -248,6 +271,10 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		actualCurrentBalance := permCustomer.Balance
+		if req.PreviousBalance != nil && math.Abs(*req.PreviousBalance-actualCurrentBalance) > moneyEpsilon {
+			saleJSONError(w, 409, "تغير الرصيد. حدّث الحساب أولاً")
+			return
+		}
 
 		var targetBalance float64
 		if req.TargetBalance != nil {
@@ -259,7 +286,7 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if math.IsNaN(targetBalance) || math.IsInf(targetBalance, 0) {
+		if !decimal4(targetBalance) || !decimal4(targetBalance-actualCurrentBalance) {
 			http.Error(w, "قيمة الرصيد غير صالحة", http.StatusBadRequest)
 			return
 		}
@@ -267,7 +294,10 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 		diff := targetBalance - actualCurrentBalance
 		updatedAt := time.Now()
 
-		if math.Abs(diff) > moneyEpsilon {
+		if !optionalText(w, req.Notes, 300, "الملاحظات") {
+			return
+		}
+		if round4(diff) != 0 {
 			var debit, credit float64
 			if diff > 0 {
 				debit = diff // زيادة على ذمة الزبون (مدين)
@@ -297,14 +327,14 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 				note,
 				cashierID,
 			); err != nil {
-				log.Printf("UpdateCustomerBalance: appendLedgerEntry error: %v", err)
+				log.Printf("UpdateCustomerBalance: appendLedgerEntry error: %T", err)
 				http.Error(w, "فشل تسجيل قيد تعديل الرصيد في دفتر الحساب", http.StatusInternalServerError)
 				return
 			}
 		}
 
 		if err := tx.Commit(); err != nil {
-			log.Printf("UpdateCustomerBalance: commit error: %v", err)
+			log.Printf("UpdateCustomerBalance: commit error: %T", err)
 			http.Error(w, "فشل اعتماد تحديث الرصيد", http.StatusInternalServerError)
 			return
 		}
@@ -320,4 +350,17 @@ func UpdateCustomerBalanceHandler(db *sql.DB) http.HandlerFunc {
 			"updated_opening_at": updatedAt.Format(time.RFC3339),
 		})
 	}
+}
+
+func customerWriteConflict(w http.ResponseWriter, r *http.Request, db *sql.DB, id int) {
+	var count int
+	if err := db.QueryRowContext(r.Context(), "SELECT COUNT(*) FROM Customers WHERE id=@p1 AND is_deleted=0", id).Scan(&count); err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	if count == 0 {
+		saleJSONError(w, 404, "السجل غير موجود أو محذوف")
+		return
+	}
+	saleJSONError(w, 409, "سوِّ الرصيد المتبقي للزبون أو عليه قبل حذف الحساب أو تحويله إلى نقدي")
 }

@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"casher/models" // عدل مسار المشروع حسب الحاجة
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"casher/models" // عدل مسار المشروع حسب الحاجة
 )
 
 // GetSuppliersHandler جلب جميع الموردين غير المحذوفين
@@ -18,9 +18,9 @@ func GetSuppliersHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY id DESC
 		`
 
-		rows, err := db.Query(query)
+		rows, err := db.QueryContext(r.Context(), query)
 		if err != nil {
-			http.Error(w, "فشل في جلب الموردين من قاعدة البيانات: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في جلب الموردين من قاعدة البيانات", http.StatusInternalServerError)
 			return
 		}
 		defer rows.Close()
@@ -57,6 +57,10 @@ func GetSuppliersHandler(db *sql.DB) http.HandlerFunc {
 				sup.Address = nil
 			}
 
+			if !grant(r, "VIEW_SUPPLIERS") && !grant(r, "MANAGE_SUPPLIERS") {
+				sup.Phone = nil
+				sup.Address = nil
+			}
 			suppliers = append(suppliers, sup)
 		}
 
@@ -84,8 +88,7 @@ func CreateSupplierHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if req.Name == "" {
-			http.Error(w, "اسم المورد مطلوب", http.StatusBadRequest)
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Phone, 50, "رقم الهاتف") || !optionalText(w, req.Address, 255, "العنوان") {
 			return
 		}
 
@@ -97,9 +100,9 @@ func CreateSupplierHandler(db *sql.DB) http.HandlerFunc {
 
 		var newID int
 		var createdAt string
-		err := db.QueryRow(query, req.Name, req.Phone, req.Address, req.IsActive).Scan(&newID, &createdAt)
+		err := db.QueryRowContext(r.Context(), query, req.Name, req.Phone, req.Address, req.IsActive).Scan(&newID, &createdAt)
 		if err != nil {
-			http.Error(w, "فشل في حفظ المورد: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حفظ المورد", http.StatusInternalServerError)
 			return
 		}
 
@@ -139,6 +142,9 @@ func UpdateSupplierHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "بيانات الطلب غير صالحة", http.StatusBadRequest)
 			return
 		}
+		if !nameOK(w, &req.Name, 150) || !optionalText(w, req.Phone, 50, "رقم الهاتف") || !optionalText(w, req.Address, 255, "العنوان") {
+			return
+		}
 
 		query := `
 			UPDATE Suppliers 
@@ -146,9 +152,13 @@ func UpdateSupplierHandler(db *sql.DB) http.HandlerFunc {
 			WHERE id = @p5 AND is_deleted = 0
 		`
 
-		_, err = db.Exec(query, req.Name, req.Phone, req.Address, req.IsActive, id)
+		result, err := db.ExecContext(r.Context(), query, req.Name, req.Phone, req.Address, req.IsActive, id)
 		if err != nil {
-			http.Error(w, "فشل في تحديث المورد: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في تحديث المورد", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			saleJSONError(w, 404, "السجل غير موجود أو محذوف")
 			return
 		}
 
@@ -175,11 +185,15 @@ func DeleteSupplierHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		query := `UPDATE Suppliers SET is_deleted = 1 WHERE id = @p1`
+		query := `UPDATE Suppliers SET is_deleted = 1 WHERE id = @p1 AND is_deleted=0`
 
-		_, err = db.Exec(query, id)
+		result, err := db.ExecContext(r.Context(), query, id)
 		if err != nil {
-			http.Error(w, "فشل في حذف المورد: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في حذف المورد", http.StatusInternalServerError)
+			return
+		}
+		if n, e := result.RowsAffected(); e != nil || n == 0 {
+			saleJSONError(w, 404, "السجل غير موجود أو محذوف")
 			return
 		}
 

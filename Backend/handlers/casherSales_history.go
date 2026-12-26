@@ -94,7 +94,7 @@ func GetSalesHandler(db *sql.DB) http.HandlerFunc {
 		roleID, _ := r.Context().Value("role_id").(int)
 		warehouseIDs, _ := r.Context().Value("warehouse_ids").([]int)
 
-		query := saleSelectBase
+		query := saleSelectBase + saleScope
 		var args []interface{}
 		if roleID != 1 {
 			if len(warehouseIDs) == 0 {
@@ -111,12 +111,12 @@ func GetSalesHandler(db *sql.DB) http.HandlerFunc {
 		}
 		n := len(args)
 		query += ` ORDER BY s.created_at DESC, s.id DESC OFFSET @p` + strconv.Itoa(n+1) + ` ROWS FETCH NEXT @p` + strconv.Itoa(n+2) + ` ROWS ONLY`
-		args = append(args, offset, limit+1) // نجلب واحداً زائداً لمعرفة هل توجد فواتير أقدم
+		args = append(args, offset, limit+1, scopeUser(r)) // نجلب واحداً زائداً لمعرفة هل توجد فواتير أقدم
 
-		rows, err := db.Query(query, args...)
+		rows, err := db.QueryContext(r.Context(), query, args...)
 		if err != nil {
-			log.Printf("GetSales query error: %v", err)
-			saleJSONError(w, http.StatusInternalServerError, "فشل جلب الفواتير: "+err.Error())
+			log.Printf("GetSales query error: %T", err)
+			saleJSONError(w, http.StatusInternalServerError, "فشل جلب الفواتير")
 			return
 		}
 		defer rows.Close()
@@ -125,8 +125,8 @@ func GetSalesHandler(db *sql.DB) http.HandlerFunc {
 		for rows.Next() {
 			s, err := scanSaleSummary(rows)
 			if err != nil {
-				log.Printf("GetSales scan error: %v", err)
-				saleJSONError(w, http.StatusInternalServerError, "خطأ أثناء قراءة الفواتير: "+err.Error())
+				log.Printf("GetSales scan error: %T", err)
+				saleJSONError(w, http.StatusInternalServerError, "خطأ أثناء قراءة الفواتير")
 				return
 			}
 			sales = append(sales, s)
@@ -172,13 +172,13 @@ func GetSaleByIdHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		sale, err := scanSaleSummary(db.QueryRow(saleSelectBase+` AND s.id = @p1`, saleID))
+		sale, err := scanSaleSummary(db.QueryRowContext(r.Context(), saleSelectBase+saleScope+` AND s.id = @p1`, saleID, scopeUser(r)))
 		if err == sql.ErrNoRows {
 			saleJSONError(w, http.StatusNotFound, "الفاتورة غير موجودة")
 			return
 		} else if err != nil {
-			log.Printf("GetSaleById error: %v", err)
-			saleJSONError(w, http.StatusInternalServerError, "فشل جلب الفاتورة: "+err.Error())
+			log.Printf("GetSaleById error: %T", err)
+			saleJSONError(w, http.StatusInternalServerError, "فشل جلب الفاتورة")
 			return
 		}
 
@@ -199,7 +199,7 @@ func GetSaleByIdHandler(db *sql.DB) http.HandlerFunc {
 			}
 		}
 
-		rows, err := db.Query(`
+		rows, err := db.QueryContext(r.Context(), `
 			SELECT si.id, si.item_id, ISNULL(i.name, N''), si.packaging_id, ISNULL(u.name, N''), ISNULL(NULLIF(si.packaging_factor, 0), ISNULL(p.factor, 1)),
 			       si.quantity, si.unit_price, ISNULL(si.discount,0), si.line_total, si.notes,
 			       CAST(ISNULL(i.is_deleted, 0) AS BIT) AS item_is_deleted
@@ -210,8 +210,8 @@ func GetSaleByIdHandler(db *sql.DB) http.HandlerFunc {
 			WHERE si.sale_id = @p1 AND si.is_deleted = 0
 			ORDER BY si.id`, saleID)
 		if err != nil {
-			log.Printf("GetSaleById items error: %v", err)
-			saleJSONError(w, http.StatusInternalServerError, "فشل جلب مواد الفاتورة: "+err.Error())
+			log.Printf("GetSaleById items error: %T", err)
+			saleJSONError(w, http.StatusInternalServerError, "فشل جلب مواد الفاتورة")
 			return
 		}
 		defer rows.Close()
@@ -222,7 +222,7 @@ func GetSaleByIdHandler(db *sql.DB) http.HandlerFunc {
 			var notes sql.NullString
 			if err := rows.Scan(&l.ID, &l.ItemID, &l.ItemName, &l.PackagingID, &l.UnitName, &l.Factor,
 				&l.Quantity, &l.UnitPrice, &l.Discount, &l.LineTotal, &notes, &l.IsDeleted); err != nil {
-				log.Printf("GetSaleById items scan error: %v", err)
+				log.Printf("GetSaleById items scan error: %T", err)
 				continue
 			}
 			l.Notes = notes.String

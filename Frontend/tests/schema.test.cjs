@@ -42,8 +42,11 @@ test('invalid output, early ports, retry and cancellation', async (t) => {
       'AXON_MIGRATION=' + JSON.stringify({ status, connected: true, total: 1, done, password: 'REDACTED' }),
     );
   assert(!parse('AXON_MIGRATION={'));
-  stage('waiting-for-license');
-  assert.equal(backend.snapshot().status, 'waiting-for-license');
+  line('AXON_DATABASE=' + JSON.stringify({server:'localhost',database:'qa',auth:'Windows',port:'1433',tls:'verify',password:'SECRET'}));
+  assert.equal(backend.snapshot().database.database,'qa');
+  assert.ok(!JSON.stringify(backend.snapshot()).includes('SECRET'));
+  stage('waiting-for-admin');
+  assert.equal(backend.snapshot().status, 'waiting-for-admin');
   assert.equal(backend.url(), null);
   stage('completed');
   line('AXON_BACKEND_PORT=5000');
@@ -71,15 +74,19 @@ test('invalid output, early ports, retry and cancellation', async (t) => {
 });
 test('download may finish during migration without triggering an installation', async (t) => {
   const updater = new EventEmitter();
+  updater.setFeedURL = feed => assert.equal(feed.repo, 'AxonPOS');
+  updater.installerPath = path.join(folder(t), 'sample.exe');
+  fs.writeFileSync(updater.installerPath, 'installer');
+  const sha512 = require('node:crypto').createHash('sha512').update('installer').digest('base64');
   const updates = createUpdater({
-    app: { isPackaged: true, getVersion: () => 'qa' },
+    app: { isPackaged: true, getVersion: () => '1.0.0' },
     updater,
     canInstall: () => false,
     logPath: path.join(folder(t), 'updater.log'),
     publish() {},
     isQuitting: () => false,
   });
-  updater.emit('update-downloaded', { version: '2.0.0' });
+  updater.emit('update-downloaded', { version: '2.0.0', downloadedFile: updater.installerPath, files: [{ url: 'sample.exe', sha512 }] });
   if (process.platform === 'win32') {
     await updates.install();
     assert.equal(updater.autoInstallOnAppQuit, false);

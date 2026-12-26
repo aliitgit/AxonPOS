@@ -1,3 +1,4 @@
+import { getDataRevision } from '../../api/client';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 
 // Only the visible page receives the header's registry. One page can have
@@ -16,6 +17,8 @@ export function usePageRefresh(handler) {
 // Share the same loader across mount, filter changes and manual refresh.
 // Check current() after awaiting so older results cannot overwrite newer ones.
 export function usePageData(loader, dependencies) {
+  const visible = useContext(PageRefresh);
+  const revision = useRef(getDataRevision());
   const sequence = useRef(0);
   const latest = useRef(loader);
   useLayoutEffect(() => { latest.current = loader; });
@@ -38,6 +41,15 @@ export function usePageData(loader, dependencies) {
     run(false);
     return () => { sequence.current++; };
   }, dependencies);
+
+  // Mounted drafts keep their local fields. Refresh their data only when
+  // returning from a tab that changed shared records.
+  useEffect(() => {
+    if (!visible || revision.current === getDataRevision()) return;
+    const requested = getDataRevision();
+    run(true).then(ok => { if (ok) revision.current = requested; })
+      .catch(() => { /* Keep the draft and retry on the next activation. */ });
+  }, [visible, run]);
 
   usePageRefresh(useCallback(() => run(true), [run]));
   return useCallback((...args) => run(false, ...args), [run]);

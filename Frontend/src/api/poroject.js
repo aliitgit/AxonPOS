@@ -1,5 +1,5 @@
 export function getApiBaseUrl() {
-  if (!window.axonWindow?.getBackendUrl) return 'http://localhost:8080';
+  if (!window.axonWindow?.getBackendUrl) return 'http://127.0.0.1:8080';
   return window.axonWindow.getBackendUrl();
 }
 
@@ -38,7 +38,7 @@ userWarehouses: '/api/user-warehouses',
 // Items & Packagings
   items: '/api/items',
   itemById: (id) => `/api/items?id=${id}`,
-  itemBarcode: (barcode) => `/api/items/barcode?barcode=${barcode}`,
+  itemBarcode: (barcode) => `/api/items/barcode?barcode=${encodeURIComponent(barcode)}`,
 
   
 
@@ -56,8 +56,6 @@ userWarehouses: '/api/user-warehouses',
   //Saher sales 
   sales: '/api/sales',
   saleById: (id) => `/api/sales/${id}`,
-  customerBalance: '/api/customers/balance',
-
 
   // Receipt Vouchers
   receiptVouchers: '/api/receipt-vouchers',

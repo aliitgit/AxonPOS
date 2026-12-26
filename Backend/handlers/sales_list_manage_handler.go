@@ -51,7 +51,7 @@ func slmWriteErr(w http.ResponseWriter, err error) {
 		slmJSON(w, se.Status, map[string]interface{}{"success": false, "message": se.Msg})
 		return
 	}
-	log.Printf("SalesListManage: %v", err)
+	log.Printf("SalesListManage: %T", err)
 	slmJSON(w, http.StatusInternalServerError, map[string]interface{}{
 		"success": false, "message": "حدث خطأ غير متوقع أثناء معالجة قائمة البيع.",
 	})
@@ -65,6 +65,7 @@ type slmQuerier interface {
 }
 
 type slmLine struct {
+	UnitCost    sql.NullFloat64
 	ID          int64
 	ItemID      int
 	PackagingID int
@@ -174,7 +175,7 @@ func slmLoadLines(q slmQuerier, saleID int64) ([]slmLine, error) {
 	rows, err := q.Query(`
 		SELECT si.id, si.item_id, ISNULL(i.name, N''), ISNULL(i.code, N''), si.packaging_id,
 		       ISNULL(u.name, N''), ISNULL(NULLIF(si.packaging_factor, 0), ISNULL(p.factor, 1)),
-		       si.quantity, si.unit_price, ISNULL(si.discount, 0), ISNULL(si.line_total, 0), si.notes
+		       si.quantity, si.unit_price, ISNULL(si.discount, 0), ISNULL(si.line_total, 0), si.notes,si.unit_cost_at_sale
 		FROM casherSaleItems si
 		LEFT JOIN items i ON i.id = si.item_id
 		LEFT JOIN item_packagings p ON p.id = si.packaging_id
@@ -190,7 +191,7 @@ func slmLoadLines(q slmQuerier, saleID int64) ([]slmLine, error) {
 		var l slmLine
 		var notes sql.NullString
 		if err := rows.Scan(&l.ID, &l.ItemID, &l.ItemName, &l.ItemCode, &l.PackagingID, &l.UnitName,
-			&l.Factor, &l.Qty, &l.Price, &l.Discount, &l.Total, &notes); err != nil {
+			&l.Factor, &l.Qty, &l.Price, &l.Discount, &l.Total, &notes, &l.UnitCost); err != nil {
 			return nil, err
 		}
 		if l.Factor <= 0 {
@@ -239,7 +240,7 @@ func slmAssignWarehouses(lines []slmLine, held map[slmKey]*slmHeld, seen map[int
 	unresolved := 0
 	for i := range lines {
 		l := &lines[i]
-		need := l.Qty * l.Factor
+		need := round4(l.Qty * l.Factor)
 		var best *slmKey
 		var bestRem float64
 		var firstFit *slmKey
@@ -291,7 +292,7 @@ func slmEffectiveHeld(lines []slmLine, held map[slmKey]*slmHeld, seen map[int]bo
 		if out[k] == nil {
 			out[k] = &slmHeld{Pkg: l.PackagingID}
 		}
-		out[k].Base += l.Qty * l.Factor
+		out[k].Base += round4(l.Qty * l.Factor)
 	}
 	return out, nil
 }
@@ -433,7 +434,7 @@ func slmGet(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64) {
 	if h.CustomerID != nil && *h.CustomerID > 1 {
 		var cnt int
 		var dr, cr float64
-		if e := db.QueryRow(`
+		if e := db.QueryRowContext(r.Context(), `
 			SELECT COUNT(*), CAST(ISNULL(SUM(debit),0) AS FLOAT), CAST(ISNULL(SUM(credit),0) AS FLOAT)
 			FROM dbo.customerLedger
 			WHERE sale_id = @p1 AND customer_id = @p2 AND entry_type IN ('SALE', 'SALE_EDIT')`,
@@ -490,6 +491,9 @@ func slmDelete(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 		return
 	}
 	defer tx.Rollback()
+	if !reserve(w, r, tx) {
+		return
+	}
 
 	h, err := slmLoadHeader(tx, saleID, true)
 	if err != nil {
@@ -598,7 +602,7 @@ func slmDelete(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 func slmUpdate(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64) {
 	var req CreateSalesListRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		slmWriteErr(w, slmFailf(http.StatusBadRequest, "بيانات التعديل غير صالحة: %v", err))
+		slmWriteErr(w, slmFailf(http.StatusBadRequest, "بيانات التعديل غير صالحة"))
 		return
 	}
 	if len(req.Items) == 0 {
@@ -622,6 +626,9 @@ func slmUpdate(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 		return
 	}
 	defer tx.Rollback()
+	if !reserve(w, r, tx) {
+		return
+	}
 
 	h, err := slmLoadHeader(tx, saleID, true)
 	if err != nil {
@@ -644,6 +651,9 @@ func slmUpdate(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 		return
 	}
 
+	if !checkSale(w, r, tx, req.Items, req.WarehouseID, req.DiscountTotal, req.AmountReceived) {
+		return
+	}
 	// ---- التحقق من الأسطر الجديدة وحساب المجاميع من الخادم
 	type newLine struct {
 		item, pkg, wh int
@@ -689,7 +699,8 @@ func slmUpdate(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 				return
 			}
 			if f <= 0 {
-				f = 1
+				saleJSONError(w, 400, "معامل التعبئة غير صالح")
+				return
 			}
 			factors[fk] = f
 		}
@@ -706,7 +717,7 @@ func slmUpdate(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 		if newNeed[k] == nil {
 			newNeed[k] = &slmHeld{Pkg: int(it.PackagingID)}
 		}
-		newNeed[k].Base += it.Quantity * f
+		newNeed[k].Base += round4(it.Quantity * f)
 		newNeed[k].Pkg = int(it.PackagingID)
 	}
 	subtotal, discSum = slmRound2(subtotal), slmRound2(discSum)
@@ -894,12 +905,16 @@ func slmUpdate(db *sql.DB, w http.ResponseWriter, r *http.Request, saleID int64)
 		slmWriteErr(w, err)
 		return
 	}
+	costs := map[int]sql.NullFloat64{}
+	for _, previous := range oldLines {
+		costs[previous.PackagingID] = previous.UnitCost
+	}
 	for _, l := range nl {
 		if _, err := tx.Exec(`
 			INSERT INTO casherSaleItems (sale_id, item_id, packaging_id, quantity, unit_price, discount,
-				line_total, notes, is_deleted, packaging_factor)
-			VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9)`,
-			saleID, l.item, l.pkg, l.qty, l.price, l.disc, l.total, l.notes, l.factor); err != nil {
+				line_total, notes, is_deleted, packaging_factor, unit_cost_at_sale)
+			VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, 0, @p9, COALESCE(@p10,(SELECT COALESCE(NULLIF(cost_price,0),purchase_price,0) FROM dbo.item_packagings WHERE id=@p3 AND item_id=@p2)))`,
+			saleID, l.item, l.pkg, l.qty, l.price, l.disc, l.total, l.notes, l.factor, costs[l.pkg]); err != nil {
 			slmWriteErr(w, err)
 			return
 		}

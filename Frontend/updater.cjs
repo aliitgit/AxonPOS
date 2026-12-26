@@ -1,9 +1,9 @@
-const { appendFileSync, renameSync, statSync } = require('node:fs');
-const { access, open } = require('node:fs/promises');
+const { regularFile, fileDigest, appendLog } = require('./electron/core/files.cjs');
+const semver = require('semver');
+const { open } = require('node:fs/promises');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const CHECK_INTERVAL = 15 * 60 * 1000;
-const LOG_LIMIT = 1024 * 1024;
 const LOG_TAIL = 24 * 1024;
 
 function createUpdater({ app, updater, logPath, publish, stopBackend, startBackend, isQuitting, canInstall = () => true, canAutoInstall = canInstall }) {
@@ -28,12 +28,9 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
 
   function log(event, detail = '') {
     try {
-      if (statSync(logPath, { throwIfNoEntry: false })?.size >= LOG_LIMIT) {
-        renameSync(logPath, `${logPath}.1`);
-      }
-      appendFileSync(logPath, `${new Date().toISOString()} [${event}]${detail ? ` ${detail}` : ''}\n`);
+      appendLog(logPath, `${new Date().toISOString()} [${event}]${detail ? ` ${detail}` : ''}\n`);
     } catch (error) {
-      console.error('Updater log:', error.message);
+      console.error('Updater log:', error.code);
     }
   }
 
@@ -43,13 +40,12 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
   }
 
   function recordError(error) {
-    const message = String(error?.message || error).split(/\r?\n/, 1)[0]
-      .replace(/(https?:\/\/[^\s?]+)\?\S*/g, '$1')
-      .slice(0, 700);
+    const message = 'تعذر التحقق من التحديث أو تثبيته. أعد الفحص لاحقاً.';
+    const reason = /^(ENOENT|EPERM|ENOTFOUND|ETIMEDOUT|ECONNRESET|EINTEGRITY)$/.test(error?.code) ? error.code : 'update';
     if (state.status === 'error' && state.error === message) return;
 
     const installError = applying;
-    log('error', message);
+    log('error', reason);
     if (applying && !handoff) {
       applying = false;
       if (backendStopped && !isQuitting()) startBackend();
@@ -57,9 +53,31 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
     setState({ status: 'error', error: message, installError });
   }
 
+  let verified;
+  function verifyOnQuit() {
+    try {
+      if (verified) regularFile(verified.path, 1024 ** 3);
+      if (!verified || updater.installerPath !== verified.path || fileDigest(verified.path) !== verified.sha512)
+        throw new Error();
+      return true;
+    } catch {
+      updater.autoInstallOnAppQuit = false;
+      verified = undefined;
+      if (state.ready) {
+        setState({ ready: false });
+        recordError({ code: 'EINTEGRITY' });
+      }
+      return false;
+    }
+  }
+
   if (supported) {
+    updater.logger = null;
+    updater.allowDowngrade = false;
+    updater.allowPrerelease = false;
+    updater.setFeedURL({ provider: 'github', owner: 'aliitgit', repo: 'AxonPOS', private: false });
     updater.autoDownload = true;
-    updater.autoInstallOnAppQuit = canAutoInstall();
+    updater.autoInstallOnAppQuit = false;
     updater.on('checking-for-update', () => {
       log('checking-for-update', checkSource);
       setState({
@@ -72,6 +90,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
       });
     });
     updater.on('update-available', ({ version }) => {
+      if (!semver.valid(version)) return;
       log('update-available', version);
       setState({ status: 'available', version });
     });
@@ -80,13 +99,22 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
       log('download-progress', `${progress ?? '?'}% (${transferred}/${total} bytes)`);
       setState({ status: 'downloading', percent: progress });
     });
-    updater.on('update-downloaded', ({ version }) => {
+    updater.on('update-downloaded', ({ version, downloadedFile, files }) => {
+      const sha512 = files?.find(file => /\.exe$/i.test(file.url))?.sha512;
+      if (!semver.valid(version) || semver.prerelease(version) || !semver.gt(version, app.getVersion()) ||
+          !sha512 || !/\.exe$/i.test(downloadedFile)) {
+        updater.autoInstallOnAppQuit = false;
+        recordError({ code: 'EINTEGRITY' });
+        return;
+      }
+      verified = { path: downloadedFile, sha512 };
+      if (!verifyOnQuit()) { recordError({ code: 'EINTEGRITY' }); return; }
       log('update-downloaded', version);
       updater.autoInstallOnAppQuit = canAutoInstall();
       setState({ status: 'ready', version, percent: 100, ready: true });
     });
     updater.on('update-not-available', ({ version }) => {
-      log('update-not-available', version);
+      log('update-not-available', semver.valid(version));
       setState({ status: 'current' });
     });
     updater.on('error', recordError);
@@ -113,14 +141,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
     backendStopped = false;
     log('install-requested', state.version);
     setState({ status: 'installing', error: null, installError: false });
-    try {
-      await access(updater.installerPath);
-    } catch {
-      updater.autoInstallOnAppQuit = false;
-      setState({ ready: false });
-      recordError(new Error('Downloaded installer is unavailable. Check for updates again.'));
-      return;
-    }
+    if (!verifyOnQuit()) return;
 
     try {
       await Promise.all([stopBackend(), delay(250)]);
@@ -129,6 +150,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
         if (!isQuitting()) startBackend();
         return;
       }
+      if (!verifyOnQuit()) return;
       log('install-handoff', state.version);
       updater.quitAndInstall(true, true);
     } catch (error) {
@@ -140,6 +162,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
     if (!supported) return '';
     let file;
     try {
+      regularFile(logPath, 2 * 1024 ** 2);
       file = await open(logPath, 'r');
       const { size } = await file.stat();
       const start = Math.max(0, size - LOG_TAIL);
@@ -158,6 +181,7 @@ function createUpdater({ app, updater, logPath, publish, stopBackend, startBacke
   return {
     snapshot: () => state,
     readLog,
+    verifyOnQuit,
     check,
     install,
     blocksQuit: () => applying && !handoff,

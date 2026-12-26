@@ -17,26 +17,26 @@ type CashboxOption struct {
 }
 
 type CashboxGeneralEntry struct {
-	SaleID             *uint   `json:"sale_id,omitempty"`
-	EntryType          string  `json:"entry_type"` // "sale" | "voucher"
-	TypeLabel          string  `json:"type_label"` // "فاتورة بيع" | "سند قبض"
-	ReferenceNo        string  `json:"reference_no"`
-	EntryDate          string  `json:"entry_date"`
-	EntryTime          string  `json:"entry_time"`
-	CustomerName       string  `json:"customer_name"`
-	UserName           string  `json:"user_name"`
-	WarehouseName      string  `json:"warehouse_name"`
-	PaymentMethod      string  `json:"payment_method"`
-	Subtotal           float64 `json:"subtotal"`
-	DiscountTotal      float64 `json:"discount_total"`
-	TotalAmount        float64 `json:"total_amount"`
-	CashIn             float64 `json:"cash_in"`
-	RemainingDebt      float64 `json:"remaining_debt"`
-	PriceAlertsCount   int     `json:"price_alerts_count"`
-	HasPriceAlert      bool    `json:"has_price_alert"`
-	HasDiscount        bool    `json:"has_discount"`
-	HasRemainingDebt   bool    `json:"has_remaining_debt"`
-	Notes              string  `json:"notes"`
+	SaleID           *uint   `json:"sale_id,omitempty"`
+	EntryType        string  `json:"entry_type"` // "sale" | "voucher"
+	TypeLabel        string  `json:"type_label"` // "فاتورة بيع" | "سند قبض"
+	ReferenceNo      string  `json:"reference_no"`
+	EntryDate        string  `json:"entry_date"`
+	EntryTime        string  `json:"entry_time"`
+	CustomerName     string  `json:"customer_name"`
+	UserName         string  `json:"user_name"`
+	WarehouseName    string  `json:"warehouse_name"`
+	PaymentMethod    string  `json:"payment_method"`
+	Subtotal         float64 `json:"subtotal"`
+	DiscountTotal    float64 `json:"discount_total"`
+	TotalAmount      float64 `json:"total_amount"`
+	CashIn           float64 `json:"cash_in"`
+	RemainingDebt    float64 `json:"remaining_debt"`
+	PriceAlertsCount int     `json:"price_alerts_count"`
+	HasPriceAlert    bool    `json:"has_price_alert"`
+	HasDiscount      bool    `json:"has_discount"`
+	HasRemainingDebt bool    `json:"has_remaining_debt"`
+	Notes            string  `json:"notes"`
 }
 
 type CashboxSaleItemEntry struct {
@@ -112,7 +112,9 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 				for wRows.Next() {
 					var opt CashboxOption
 					if wRows.Scan(&opt.ID, &opt.Name) == nil {
-						warehouses = append(warehouses, opt)
+						if hasWarehouseAccess(r, int(opt.ID)) {
+							warehouses = append(warehouses, opt)
+						}
 					}
 				}
 			}
@@ -204,7 +206,7 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 			LEFT JOIN dbo.units un ON un.id = ip.unit_id
 			LEFT JOIN dbo.Customers c ON c.id = s.customer_id
 			LEFT JOIN dbo.users u ON u.id = s.created_by
-			WHERE s.is_deleted = 0
+			WHERE s.is_deleted = 0 ` + saleScope + `
 			  AND si.is_deleted = 0
 			  AND (@p1 = 'all' OR @p1 = 'sales')
 			  AND CAST(s.invoice_date AS DATETIME2) >= @p2
@@ -214,9 +216,9 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY s.invoice_date DESC, s.created_at DESC, si.id ASC
 		`
 
-		itemRows, err := db.QueryContext(r.Context(), itemQuery, entryTypeFilter, fromDate, toDate, userIDFilter, warehouseIDFilter)
+		itemRows, err := db.QueryContext(r.Context(), itemQuery, entryTypeFilter, fromDate, toDate, userIDFilter, warehouseIDFilter, scopeUser(r))
 		if err != nil {
-			log.Printf("GetUserCashboxReportHandler itemQuery error: %v", err)
+			log.Printf("GetUserCashboxReportHandler itemQuery error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -252,7 +254,7 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 				&it.Discount,
 				&it.LineTotal,
 			); err != nil {
-				log.Printf("GetUserCashboxReportHandler itemRows scan error: %v", err)
+				log.Printf("GetUserCashboxReportHandler itemRows scan error: %T", err)
 				continue
 			}
 
@@ -314,7 +316,7 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 				LEFT JOIN dbo.Customers c ON c.id = s.customer_id
 				LEFT JOIN dbo.users u ON u.id = s.created_by
 				LEFT JOIN dbo.Warehouses w ON w.id = s.warehouse_id
-				WHERE s.is_deleted = 0
+				WHERE s.is_deleted = 0 ` + saleScope + `
 				  AND (@p1 = 'all' OR @p1 = 'sales')
 				  AND CAST(s.invoice_date AS DATETIME2) >= @p2
 				  AND CAST(s.invoice_date AS DATETIME2) <= @p3
@@ -372,9 +374,9 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY entry_date DESC, sort_ts DESC
 		`
 
-		genRows, err := db.QueryContext(r.Context(), generalQuery, entryTypeFilter, fromDate, toDate, userIDFilter, warehouseIDFilter)
+		genRows, err := db.QueryContext(r.Context(), generalQuery, entryTypeFilter, fromDate, toDate, userIDFilter, warehouseIDFilter, scopeUser(r))
 		if err != nil {
-			log.Printf("GetUserCashboxReportHandler generalQuery error: %v", err)
+			log.Printf("GetUserCashboxReportHandler generalQuery error: %T", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": false,
@@ -411,7 +413,7 @@ func GetUserCashboxReportHandler(db *sql.DB) http.HandlerFunc {
 				&e.RemainingDebt,
 				&e.Notes,
 			); err != nil {
-				log.Printf("GetUserCashboxReportHandler genRows scan error: %v", err)
+				log.Printf("GetUserCashboxReportHandler genRows scan error: %T", err)
 				continue
 			}
 

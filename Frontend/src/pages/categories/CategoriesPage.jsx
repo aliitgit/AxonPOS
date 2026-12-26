@@ -597,7 +597,7 @@ export default function CategoriesPage({ onItemLookupDone }) {
                   type="text"
                   required
                   autoFocus
-                  value={formData.name}
+                  maxLength={150} value={formData.name}
                   onChange={(event) =>
                     setFormData({ ...formData, name: event.target.value })
                   }

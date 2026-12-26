@@ -72,7 +72,6 @@ async function run() {
   let retries = 0;
   ipcMain.handle('axon:setup:get-status', () => ({ data: { state: 'ready' } }));
   ipcMain.handle('updates:snapshot', () => ({ status: 'idle', appVersion: '1.0.11' }));
-  ipcMain.handle('axon:license:status', () => ({valid:true,state:'active'}));
   ipcMain.handle('axon:schema:snapshot', () => state);
   ipcMain.handle('axon:schema:retry', () => {
     retries++;
@@ -118,7 +117,10 @@ async function run() {
   fs.writeFileSync(envFile, 'PORT=0\n');
   let allow = '0',
     dir = '';
+  const desktopToken = require('node:crypto').randomBytes(32).toString('hex');
+  const headers = { 'X-Axon-Client': desktopToken };
   backend = createBackend({
+    desktopToken,
     binary: path.resolve(__dirname, '../backend-bin/axon-backend.exe'),
     envFile,
     logs: root,
@@ -131,7 +133,8 @@ async function run() {
       return spawn(bin, args, {
         ...opts,
         env: {
-          ...process.env,
+          ...opts.env,
+          APPDATA: root,
           PORT: '0',
           DB_SERVER: '127.0.0.1',
           DB_PORT: '1433',
@@ -159,9 +162,12 @@ async function run() {
   assert.equal(state.status, 'ready');
   assert(events.some((s) => s.status === 'migrating' && s.backup === 'verified'));
   assert.equal(events.at(-2).status, 'completed');
-  const health = await (await fetch(backend.url() + '/api/health')).json();
-  assert.equal(health.schema_version, 1);
+  const health = await (await fetch(backend.url() + '/api/health', { headers })).json();
+  assert.equal(health.schema_version, 2);
   assert.equal(health.backend_version, require('../package.json').version);
+  const session = await fetch(backend.url() + '/api/me', { headers });
+  assert.equal(session.status, 401);
+  assert.equal((await session.json()).success, false);
   await backend.stop();
   events.length = 0;
   allow = '0';

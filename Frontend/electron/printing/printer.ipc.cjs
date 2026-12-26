@@ -41,16 +41,24 @@ function testDocument(orientation, color) {
   <h2>اختبار القياس</h2><p>عرض المسطرة أدناه 100 ملم عند الطباعة بالحجم الفعلي.</p><div class="scale">${'<span></span>'.repeat(10)}</div><p class="scale-label">0 — 100 mm</p><div style="display:flex;gap:4mm"><span style="width:22mm;height:9mm;background:${colors[0]};border:1px solid #777"></span><span style="width:22mm;height:9mm;background:${colors[1]};border:1px solid #777"></span><span style="width:22mm;height:9mm;background:${colors[2]};border:1px solid #777"></span></div><footer>مستند اختبار فقط — ليس فاتورة بيع.</footer></body></html>`;
 }
 
-function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
+function registerPrinterIpc({ getMainWindow, trustedURL, paths, requireSession }) {
   if (typeof getMainWindow !== 'function' || typeof trustedURL !== 'string') {
     throw new TypeError('getMainWindow and trustedURL are required');
   }
+  function handle(channel, run) {
+    ipcMain.handle(channel, async (event, token, ...args) => {
+      authorize(event, getMainWindow, trustedURL);
+      await requireSession(token, channel.startsWith('axon:printing:save-'));
+      if (args.length > 2 || JSON.stringify(args).length > 6 * 1024 * 1024) throw new Error('طلب الطباعة كبير جداً.');
+      return run(event, ...args);
+    });
+  }
   const store = createPrinterSettingsStore(paths);
-  ipcMain.handle(CHANNELS.getSettings, (event) => {
+  handle(CHANNELS.getSettings, (event) => {
     authorize(event, getMainWindow, trustedURL);
     return { a4: store.read().a4 };
   });
-  ipcMain.handle(CHANNELS.saveA4, async (event, input) => {
+  handle(CHANNELS.saveA4, async (event, input) => {
     authorize(event, getMainWindow, trustedURL);
     const a4 = normalizeA4(input);
     const printers = await listPrinters(event.sender);
@@ -63,23 +71,24 @@ function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
   const { normalize, render } = require('./SalesListPrintTemplate.cjs');
   const fs = require('node:fs/promises');
   const path = require('node:path');
-  ipcMain.handle('axon:printing:document-settings', event => {
+  handle('axon:printing:document-settings', event => {
     authorize(event, getMainWindow, trustedURL);
     const { a4, document } = store.read();
     return document || (a4 && { deviceName:a4.deviceName, orientation:a4.orientation, copies:a4.copies, color:a4.color });
   });
-  ipcMain.handle('axon:printing:save-document', async (event, input) => {
+  handle('axon:printing:save-document', async (event, input) => {
     authorize(event, getMainWindow, trustedURL);
     const settings = normalize(input);
     if (settings.deviceName && settings.deviceName !== '@default' && !(await listPrinters(event.sender)).some(p=>p.name===settings.deviceName)) throw new Error('الطابعة المحددة غير متاحة.');
+    authorize(event, getMainWindow, trustedURL);
     store.saveDocument(settings);
   });
   const labels = require('./LabelPrintTemplate.cjs');
-  ipcMain.handle('axon:printing:label-settings', event => {
+  handle('axon:printing:label-settings', event => {
     authorize(event, getMainWindow, trustedURL);
     return labels.normalize(store.read().label ?? undefined);
   });
-  ipcMain.handle('axon:printing:save-label', async (event, input) => {
+  handle('axon:printing:save-label', async (event, input) => {
     authorize(event, getMainWindow, trustedURL);
     const settings = labels.normalize(input);
     if (settings.deviceName && settings.deviceName !== '@default' && !(await listPrinters(event.sender)).some(p=>p.name===settings.deviceName)) throw new Error('الطابعة المحددة غير متاحة.');
@@ -87,8 +96,8 @@ function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
     store.saveLabel(settings);
   });
   let printing = false;
-  ipcMain.handle('axon:printing:document', (event, action, job) => output(event, action, job, false));
-  ipcMain.handle('axon:printing:label', (event, action, job) => output(event, action, job, true));
+  handle('axon:printing:document', (event, action, job) => output(event, action, job, false));
+  handle('axon:printing:label', (event, action, job) => output(event, action, job, true));
   async function output(event, action, job, label) {
     const parent = authorize(event, getMainWindow, trustedURL);
     if (!['preview','pdf','print'].includes(action)) throw new Error('إجراء غير صالح.');
@@ -115,8 +124,15 @@ function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
         const result = await dialog.showSaveDialog(parent, {defaultPath:path.join(paths.getPaths().exports,'pdf',(label ? 'ليبل-' : 'قائمة-')+number+'.pdf'),filters:[{name:'PDF',extensions:['pdf']}]});
         if (result.canceled) return false;
         destination = result.filePath;
+        require('../core/paths.cjs').normalizeRoot(destination);
+        if (path.extname(destination).toLowerCase() !== '.pdf') throw new Error('اختر ملف PDF.');
+        const existing = await fs.lstat(destination).catch(err => {
+          if (err.code !== 'ENOENT') throw err;
+        });
+        if (existing && (!existing.isFile() || existing.nlink !== 1)) throw new Error('وجهة غير صالحة.');
       }
-      win = new BrowserWindow({parent,show:false,focusable:false,skipTaskbar:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      win = new BrowserWindow({parent,show:false,focusable:false,skipTaskbar:true,webPreferences:{webSecurity:true,devTools:false,sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      win.webContents.on('will-navigate', event => event.preventDefault());
       win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
       await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
       if (label && action === 'pdf' && options.copies > 1) {
@@ -157,7 +173,14 @@ function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
       }
       const bytes=await win.webContents.printToPDF({preferCSSPageSize:true,printBackground:true, margins:{top:0,right:0,bottom:0,left:0}});
       if (action==='preview') return bytes;
-      await fs.writeFile(destination,bytes);
+      authorize(event, getMainWindow, trustedURL);
+      const temp = destination + '.' + require('node:crypto').randomUUID() + '.tmp';
+      await fs.writeFile(temp, bytes, { flag: 'wx', mode: 0o600, flush: true }).catch(async err => {
+        if (err.code !== 'EEXIST') await fs.unlink(temp).catch(() => {});
+        throw err;
+      });
+      try { await fs.rename(temp, destination); }
+      finally { await fs.unlink(temp).catch(() => {}); }
       return true;
     } finally {
       if (win && !win.isDestroyed()) win.destroy();
@@ -167,18 +190,18 @@ function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
       }
     }
   }
-  ipcMain.handle(CHANNELS.list, async (event) => {
+  handle(CHANNELS.list, async (event) => {
     authorize(event, getMainWindow, trustedURL);
     return listPrinters(event.sender);
   });
-  ipcMain.handle(CHANNELS.previewA4, (event, input) => {
+  handle(CHANNELS.previewA4, (event, input) => {
     authorize(event, getMainWindow, trustedURL);
     if (!input || !['portrait', 'landscape'].includes(input.orientation) || typeof input.color !== 'boolean') {
       throw new Error('Invalid A4 preview settings');
     }
     return testDocument(input.orientation, input.color);
   });
-  ipcMain.handle(CHANNELS.testA4, async (event, input) => {
+  handle(CHANNELS.testA4, async (event, input) => {
     const parent = authorize(event, getMainWindow, trustedURL);
     const settings = validateOptions(input);
     if (printing) throw new Error('A print job is already in progress');
@@ -191,8 +214,9 @@ function registerPrinterIpc({ getMainWindow, trustedURL, paths }) {
       }
       win = new BrowserWindow({
         parent, show: false, skipTaskbar: true, focusable: false, width: 1200, height: 1150,
-        webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+        webPreferences: { webSecurity: true, devTools: false, nodeIntegration: false, contextIsolation: true, sandbox: true },
       });
+      win.webContents.on('will-navigate', event => event.preventDefault());
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       win.webContents.on('will-navigate', e => e.preventDefault());
       await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(testDocument(settings.orientation, settings.color)));

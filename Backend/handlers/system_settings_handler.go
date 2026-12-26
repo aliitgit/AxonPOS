@@ -1,12 +1,19 @@
 package handlers
 
 import (
+	"bytes"
+	"casher/config"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	_ "golang.org/x/image/webp"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"log"
 	"net/http"
 	"os"
@@ -75,45 +82,49 @@ func validateImageDataURL(s string) bool {
 		"data:image/webp;base64,",
 	} {
 		if strings.HasPrefix(s, prefix) {
-			_, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, prefix))
-			return err == nil
+			data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, prefix))
+			if err != nil || "data:"+http.DetectContentType(data)+";base64," != prefix {
+				return false
+			}
+			cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+			return err == nil && cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= 8192 && cfg.Height <= 8192 && int64(cfg.Width)*int64(cfg.Height) <= 16000000
 		}
 	}
 	return false
 }
 
-func ensureDefaultSettings(db *sql.DB) error {
+func ensureDefaultSettings(ctx context.Context, db *sql.DB) error {
 	var exists int
-	err := db.QueryRow(`SELECT TOP 1 id FROM dbo.SystemSettings ORDER BY id ASC`).Scan(&exists)
+	err := db.QueryRowContext(ctx, `SELECT TOP 1 id FROM dbo.SystemSettings ORDER BY id ASC`).Scan(&exists)
 	if err == nil {
 		return nil
 	}
 	if err != sql.ErrNoRows {
 		return err
 	}
-	_, err = db.Exec(`
+	_, err = db.ExecContext(ctx, `
 		INSERT INTO dbo.SystemSettings (
 			project_name, phone_primary, phone_secondary, location_address,
 			invoice_header, backup_path, backup_settings,
 			font_size, font_family, theme_color,
 			invoice_footer, logo_data, header_image, print_settings
 		)
-		VALUES (
+		SELECT
 			N'اسم المشروع', N'', N'', N'',
 			N'', N'C:\Backups\POS', @p1,
 			N'14px', N'Cairo, Tahoma, sans-serif', N'#0f766e',
 			N'', N'', N'', @p2
-		)`, defaultBackupJSON, defaultPrintJSON)
+  WHERE NOT EXISTS(SELECT 1 FROM dbo.SystemSettings WITH(UPDLOCK,HOLDLOCK))`, defaultBackupJSON, defaultPrintJSON)
 	return err
 }
 
-func getCurrentSettings(db *sql.DB) (models.SystemSettings, error) {
+func getCurrentSettings(ctx context.Context, db *sql.DB) (models.SystemSettings, error) {
 	var s models.SystemSettings
 	var backupStr, printStr string
 	var updatedBy sql.NullInt64
 	var lastBackupAt sql.NullTime
 
-	err := db.QueryRow(`
+	err := db.QueryRowContext(ctx, `
 		SELECT TOP 1
 			id,
 			ISNULL(project_name, N''),
@@ -193,8 +204,8 @@ func GetSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := ensureDefaultSettings(db); err != nil {
-			log.Printf("GetSystemSettings ensureDefault error: %v", err)
+		if err := ensureDefaultSettings(r.Context(), db); err != nil {
+			log.Printf("GetSystemSettings ensureDefault error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
 				"message": "تعذر تهيئة إعدادات النظام.",
@@ -202,9 +213,9 @@ func GetSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		settings, err := getCurrentSettings(db)
+		settings, err := getCurrentSettings(r.Context(), db)
 		if err != nil {
-			log.Printf("GetSystemSettings query error: %v", err)
+			log.Printf("GetSystemSettings query error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
 				"message": "تعذر جلب إعدادات النظام.",
@@ -212,9 +223,16 @@ func GetSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		if !grant(r, "MANAGE_SETTINGS") {
+			settings.BackupSettings = nil
+			settings.BackupPath = ""
+			settings.LastBackupAt = ""
+			settings.LastBackupFile = ""
+		}
 		writeSettingsJSON(w, http.StatusOK, map[string]interface{}{
-			"success":  true,
-			"settings": settings,
+			"success":        true,
+			"settings":       settings,
+			"setup_revision": setupRevision(settings),
 		})
 	}
 }
@@ -245,7 +263,7 @@ func UpdateSystemAppearanceHandler(db *sql.DB) http.HandlerFunc {
 		if uid, ok := r.Context().Value("user_id").(int); ok && uid > 0 {
 			updatedBy = uid
 		}
-		err := ensureDefaultSettings(db)
+		err := ensureDefaultSettings(r.Context(), db)
 		if err == nil {
 			_, err = db.ExecContext(r.Context(), `
 				UPDATE dbo.SystemSettings
@@ -255,7 +273,7 @@ func UpdateSystemAppearanceHandler(db *sql.DB) http.HandlerFunc {
 			`, req.FontSize, strings.TrimSpace(req.FontFamily), req.ThemeColor, updatedBy)
 		}
 		if err != nil {
-			log.Printf("UpdateSystemAppearance error: %v", err)
+			log.Printf("UpdateSystemAppearance error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]any{"success": false, "message": "تعذر حفظ المظهر."})
 			return
 		}
@@ -295,6 +313,10 @@ func UpdateSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		if path := strings.TrimSpace(req.BackupPath); path != "" && !config.BackupPath(path, false) {
+			saleJSONError(w, 400, "اختر مساراً آمناً للنسخ الاحتياطي.")
+			return
+		}
 		backupJSON, ok := normalizeBackupJSON(req.BackupSettings)
 		if !ok {
 			writeSettingsJSON(w, http.StatusBadRequest, map[string]interface{}{
@@ -346,8 +368,8 @@ func UpdateSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			updatedBy = uid
 		}
 
-		if err := ensureDefaultSettings(db); err != nil {
-			log.Printf("UpdateSystemSettings ensureDefault error: %v", err)
+		if err := ensureDefaultSettings(r.Context(), db); err != nil {
+			log.Printf("UpdateSystemSettings ensureDefault error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
 				"message": "تعذر تهيئة إعدادات النظام.",
@@ -355,7 +377,7 @@ func UpdateSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		_, err := db.Exec(`
+		_, err := db.ExecContext(r.Context(), `
 			UPDATE dbo.SystemSettings
 			SET
 				project_name     = @p1,
@@ -393,7 +415,7 @@ func UpdateSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			printJSON,
 		)
 		if err != nil {
-			log.Printf("UpdateSystemSettings update error: %v", err)
+			log.Printf("UpdateSystemSettings update error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
 				"message": "فشل حفظ إعدادات النظام.",
@@ -401,7 +423,7 @@ func UpdateSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		updated, err := getCurrentSettings(db)
+		updated, err := getCurrentSettings(r.Context(), db)
 		if err != nil {
 			writeSettingsJSON(w, http.StatusOK, map[string]interface{}{
 				"success": true,
@@ -422,6 +444,10 @@ func UpdateSystemSettingsHandler(db *sql.DB) http.HandlerFunc {
 
 // pruneOldBackups: يحذف أقدم ملفات .bak ويبقي آخر keep نسخة (يعمل فقط إذا كان المسار متاحاً لخادم Go).
 func pruneOldBackups(dir, prefix string, keep int) int {
+	if keep < 1 || !config.LocalBackupFolder(dir) {
+		return 0
+	}
+	pattern := regexp.MustCompile("^" + regexp.QuoteMeta(prefix) + "_[0-9]{8}_[0-9]{6}_[a-f0-9]{24}[.]bak$")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return 0
@@ -429,7 +455,7 @@ func pruneOldBackups(dir, prefix string, keep int) int {
 	var names []string
 	for _, e := range entries {
 		n := e.Name()
-		if !e.IsDir() && strings.HasPrefix(n, prefix+"_") && strings.HasSuffix(strings.ToLower(n), ".bak") {
+		if e.Type().IsRegular() && pattern.MatchString(n) {
 			names = append(names, n)
 		}
 	}
@@ -440,7 +466,7 @@ func pruneOldBackups(dir, prefix string, keep int) int {
 	removed := 0
 	for _, n := range names[:len(names)-keep] {
 		if err := os.Remove(filepath.Join(dir, n)); err != nil {
-			log.Printf("pruneOldBackups remove %s: %v", n, err)
+			log.Printf("backup prune failed: %T", err)
 			continue
 		}
 		removed++
@@ -467,42 +493,68 @@ func runDatabaseBackup(ctx context.Context, db *sql.DB) (backupResult, error) {
 		return res, fmt.Errorf("تعذر قراءة إعدادات النسخ الاحتياطي: %w", err)
 	}
 
+	return backupAt(ctx, db, backupPath, backupJSON, false)
+}
+
+// Setup verifies a new destination with a real COPY_ONLY backup before
+// changing settings. It must not prune backups or affect differential bases.
+func backupAt(ctx context.Context, db *sql.DB, backupPath, backupJSON string, verifyOnly bool) (backupResult, error) {
+	var res backupResult
 	backupPath = strings.TrimSpace(backupPath)
 	if backupPath == "" {
 		return res, errors.New("مسار النسخ الاحتياطي غير محدد. حدده من تاب النسخ الاحتياطي ثم احفظ الإعدادات.")
 	}
 
-	var dbName string
-	if err := db.QueryRowContext(ctx, `SELECT DB_NAME()`).Scan(&dbName); err != nil || dbName == "" {
-		return res, errors.New("تعذر تحديد اسم قاعدة البيانات.")
+	if !config.BackupPath(backupPath, false) {
+		return res, errors.New("invalid backup directory")
 	}
-
-	// محاولة إنشاء المجلد (تنجح فقط إذا كان المسار متاحاً لخادم Go نفسه)
-	if err := os.MkdirAll(backupPath, 0o755); err != nil {
-		log.Printf("runDatabaseBackup MkdirAll %q: %v", backupPath, err)
+	var dbName, machine string
+	if err := db.QueryRowContext(ctx, `SELECT DB_NAME(),CONVERT(nvarchar(128),SERVERPROPERTY('MachineName'))`).Scan(&dbName, &machine); err != nil || dbName == "" {
+		return res, errors.New("database unavailable")
 	}
-
+	host, _ := os.Hostname()
+	local := host != "" && strings.EqualFold(host, machine) && !strings.HasPrefix(backupPath, `\\`)
+	if local {
+		if !config.LocalBackupFolder(backupPath) {
+			return res, errors.New("unsafe backup directory")
+		}
+		if err := os.MkdirAll(backupPath, 0700); err != nil {
+			return res, err
+		}
+	}
 	prefix := unsafeFileChars.ReplaceAllString(dbName, "_")
-	res.File = fmt.Sprintf("%s_%s.bak", prefix, time.Now().Format("20060102_150405"))
+	var nonce [12]byte
+	rand.Read(nonce[:])
+	res.File = fmt.Sprintf("%s_%s_%x.bak", prefix, time.Now().Format("20060102_150405"), nonce)
 	res.FullPath = filepath.Join(backupPath, res.File)
-
-	// اسم قاعدة البيانات لا يقبل باراميتر، لذلك نهرّب ] بشكل صحيح
-	quotedDB := "[" + strings.ReplaceAll(dbName, "]", "]]") + "]"
-	if _, err := db.ExecContext(ctx,
-		`BACKUP DATABASE `+quotedDB+` TO DISK = @p1 WITH INIT, CHECKSUM`, res.FullPath); err != nil {
-		return res, fmt.Errorf("فشل النسخ الاحتياطي: %w", err)
+	if len(res.FullPath) > 259 {
+		return res, errors.New("backup path too long")
 	}
-
-	if st, err := os.Stat(res.FullPath); err == nil {
-		res.SizeBytes = st.Size()
+	command := `BACKUP DATABASE @p1 TO DISK=@p2 WITH NOINIT,CHECKSUM,STOP_ON_ERROR`
+	if verifyOnly {
+		command += ",COPY_ONLY"
+	}
+	if _, err := db.ExecContext(ctx, command, dbName, res.FullPath); err != nil {
+		return res, err
+	}
+	if _, err := db.ExecContext(ctx, `RESTORE VERIFYONLY FROM DISK=@p1 WITH CHECKSUM,STOP_ON_ERROR`, res.FullPath); err != nil {
+		return res, err
+	}
+	if local {
+		if st, err := os.Lstat(res.FullPath); err == nil && st.Mode().IsRegular() {
+			res.SizeBytes = st.Size()
+		}
 	}
 	res.At = time.Now().Format(lastBackupLayout)
+	if verifyOnly {
+		return res, nil
+	}
 
 	if _, err := db.ExecContext(ctx, `
 		UPDATE dbo.SystemSettings
 		SET last_backup_at = SYSDATETIME(), last_backup_file = @p1
 		WHERE id = (SELECT TOP 1 id FROM dbo.SystemSettings ORDER BY id ASC)`, res.FullPath); err != nil {
-		log.Printf("runDatabaseBackup update last_backup: %v", err)
+		log.Printf("runDatabaseBackup update last_backup: %T", err)
 	}
 
 	var bs struct {
@@ -512,7 +564,9 @@ func runDatabaseBackup(ctx context.Context, db *sql.DB) (backupResult, error) {
 	if bs.KeepLast < 1 {
 		bs.KeepLast = 10
 	}
-	res.Pruned = pruneOldBackups(backupPath, prefix, bs.KeepLast)
+	if local {
+		res.Pruned = pruneOldBackups(backupPath, prefix, bs.KeepLast)
+	}
 
 	return res, nil
 }
@@ -537,8 +591,8 @@ func BackupNowHandler(db *sql.DB) http.HandlerFunc {
 		}
 		defer backupMu.Unlock()
 
-		if err := ensureDefaultSettings(db); err != nil {
-			log.Printf("BackupNow ensureDefault error: %v", err)
+		if err := ensureDefaultSettings(r.Context(), db); err != nil {
+			log.Printf("BackupNow ensureDefault error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
 				"message": "تعذر تهيئة إعدادات النظام.",
@@ -552,10 +606,10 @@ func BackupNowHandler(db *sql.DB) http.HandlerFunc {
 
 		res, err := runDatabaseBackup(ctx, db)
 		if err != nil {
-			log.Printf("BackupNow error: %v", err)
+			log.Printf("BackupNow error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
-				"message": err.Error(),
+				"message": "تعذر إنشاء النسخة الاحتياطية أو التحقق منها.",
 			})
 			return
 		}
@@ -575,22 +629,18 @@ func BackupNowHandler(db *sql.DB) http.HandlerFunc {
 // ───────────────────────── اختيار المجلد (Windows) ─────────────────────────
 
 func pickWindowsFolder(ctx context.Context, initialPath string) (string, error) {
-	escapedInit := strings.ReplaceAll(strings.TrimSpace(initialPath), "'", "''")
+	if !config.LocalBackupFolder(initialPath) {
+		initialPath = ""
+	}
 
 	psScript := `
 Add-Type -AssemblyName System.Windows.Forms
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 $dialog.Description = 'اختر مجلد حفظ النسخ الاحتياطي'
 $dialog.ShowNewFolderButton = $true
-`
-	if escapedInit != "" {
-		psScript += `
-if (Test-Path -LiteralPath '` + escapedInit + `') {
-    $dialog.SelectedPath = '` + escapedInit + `'
+if ($env:AXON_PICK_INITIAL -and (Test-Path -LiteralPath $env:AXON_PICK_INITIAL)) {
+    $dialog.SelectedPath = $env:AXON_PICK_INITIAL
 }
-`
-	}
-	psScript += `
 $topMost = New-Object System.Windows.Forms.Form
 $topMost.TopMost = $true
 $topMost.ShowInTaskbar = $false
@@ -611,7 +661,12 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK -and -not [string]::IsNu
 }
 `
 
-	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-STA", "-Command", psScript)
+	exe := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	if !filepath.IsAbs(exe) {
+		return "", errors.New("missing system path")
+	}
+	cmd := exec.CommandContext(ctx, exe, "-NoProfile", "-NonInteractive", "-STA", "-Command", psScript)
+	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + os.TempDir(), "AXON_PICK_INITIAL=" + initialPath}
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -644,7 +699,7 @@ func PickBackupFolderHandler() http.HandlerFunc {
 		initialPath := r.URL.Query().Get("initial_path")
 		selectedPath, err := pickWindowsFolder(ctx, initialPath)
 		if err != nil {
-			log.Printf("PickBackupFolder error: %v", err)
+			log.Printf("PickBackupFolder error: %T", err)
 			writeSettingsJSON(w, http.StatusInternalServerError, map[string]interface{}{
 				"success": false,
 				"message": "تعذر فتح نافذة اختيار المجلد على الجهاز.",

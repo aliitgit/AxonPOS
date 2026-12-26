@@ -18,19 +18,18 @@ type Permission struct {
 
 // نموذج المستخدم الأساسي والمتوافق مع متطلبات النظام
 type User struct {
-	ID              int       `json:"id"`
-	Username        string    `json:"username"`
-	FullName        string    `json:"full_name"`
-	PasswordHash    string    `json:"-"`
-	Password        string    `json:"password,omitempty"` // 👈 أضف هذا الحقل لاستقبال الباسورد الخام
-	RoleID          int       `json:"role_id"`            // تأكد أنها RoleID بحرف D كبير
-	RoleName        string    `json:"role_name,omitempty"`
-	IsActive        bool      `json:"is_active"`
-	Image           *string   `json:"image"`
-	IsDeleted       bool      `json:"is_deleted"`
-	DefaultPassword string    `json:"default_password"`
-	Permissions     []string  `json:"permissions,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID       int    `json:"id"`
+	Username string `json:"username"`
+	FullName string `json:"full_name"`
+
+	RoleID    int     `json:"role_id"` // تأكد أنها RoleID بحرف D كبير
+	RoleName  string  `json:"role_name,omitempty"`
+	IsActive  bool    `json:"is_active"`
+	Image     *string `json:"image"`
+	IsDeleted bool    `json:"is_deleted"`
+
+	Permissions []string  `json:"permissions,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // نموذج جدول سجل التتبع والمراقبة (Audit Trail) لتسجيل حركات المستخدمين

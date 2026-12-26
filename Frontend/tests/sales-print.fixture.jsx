@@ -1,8 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from '../src/pages/constants/ThemeContext';
-import LicenseGate from '../src/licensing/LicenseGate';
-import { UpdateProvider } from '../src/updates/UpdateProvider';
 import Sales from '../src/pages/sales/SalesListsPage';
 import PrintingSettings from '../src/pages/settings/printing/PrintingSettings';
 import { printingService } from '../src/services/printingService';
@@ -89,15 +87,11 @@ window.mountFixture = (mode) => {
   root.render(
     <React.StrictMode>
       <ThemeProvider>
-        <UpdateProvider>
-          <LicenseGate>
-            {mode === 'settings' ? (
-              <PrintingSettings project={project} />
-            ) : (
-              <Sales key={tabId} tabId={tabId} />
-            )}
-          </LicenseGate>
-        </UpdateProvider>
+        {mode === 'settings' ? (
+          <PrintingSettings project={project} />
+        ) : (
+          <Sales key={tabId} tabId={tabId} />
+        )}
       </ThemeProvider>
     </React.StrictMode>,
   );

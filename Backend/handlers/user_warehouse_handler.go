@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"casher/models"
 	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"casher/models"
 )
 
 // GetUserWarehousesHandler جلب كافة المخازن وتحديد المسموح منها للمستخدم
@@ -37,9 +37,9 @@ func GetUserWarehousesHandler(db *sql.DB) http.HandlerFunc {
 			ORDER BY w.is_main DESC, w.id ASC
 		`
 
-		rows, err := db.Query(query, userID)
+		rows, err := db.QueryContext(r.Context(), query, userID)
 		if err != nil {
-			http.Error(w, "فشل في جلب صلاحيات المخازن للمستخدم: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "فشل في جلب صلاحيات المخازن للمستخدم", http.StatusInternalServerError)
 			return
 		}
 		defer rows.Close()
@@ -59,6 +59,9 @@ func GetUserWarehousesHandler(db *sql.DB) http.HandlerFunc {
 
 			if codeNull.Valid {
 				d.Code = &codeNull.String
+			}
+			if !hasWarehouseAccess(r, d.WarehouseID) {
+				continue
 			}
 			d.HasAccess = (hasAccessInt == 1)
 
@@ -87,54 +90,64 @@ func UpdateUserWarehousesHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if req.UserID <= 0 {
+		if req.UserID <= 0 || req.WarehouseIDs == nil || len(req.WarehouseIDs) > 1000 {
 			http.Error(w, "معرف المستخدم مطلوب", http.StatusBadRequest)
 			return
 		}
 
 		// البدء بمعاملة داتابيز (Transaction) لضمان الأمان
-		tx, err := db.Begin()
+		tx, err := db.BeginTx(r.Context(), nil)
 		if err != nil {
 			http.Error(w, "فشل في بدء عملية الحفظ", http.StatusInternalServerError)
 			return
 		}
 		defer tx.Rollback()
-
-		// 1. مسح الصلاحيات القديمة لهذا المستخدم
-		_, err = tx.Exec("DELETE FROM UserWarehouses WHERE user_id = @p1", req.UserID)
-		if err != nil {
-			http.Error(w, "فشل في تحديث الصلاحيات القديمة", http.StatusInternalServerError)
+		if _, ok := lockTarget(w, r, tx, req.UserID, false); !ok {
 			return
 		}
-
-		// 2. إضافة الصلاحيات الجديدة المحددة
-		if len(req.WarehouseIDs) > 0 {
-			insertStmt, err := tx.Prepare("INSERT INTO UserWarehouses (user_id, warehouse_id) VALUES (@p1, @p2)")
-			if err != nil {
-				http.Error(w, "فشل في تجهيز استعلام الحفظ", http.StatusInternalServerError)
-				return
-			}
-			defer insertStmt.Close()
-
-			for _, whID := range req.WarehouseIDs {
-				_, err = insertStmt.Exec(req.UserID, whID)
-				if err != nil {
-					http.Error(w, "فشل في حفظ المخزن المصرح: "+strconv.Itoa(whID), http.StatusInternalServerError)
-					return
-				}
-			}
-		}
-
-		// اعتماد التغييرات
-		if err := tx.Commit(); err != nil {
-			http.Error(w, "فشل في اعتماد حفظ التغييرات", http.StatusInternalServerError)
+		if !saveWarehouses(w, r, tx, req.UserID, req.WarehouseIDs) {
 			return
 		}
-
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]interface{}{
-			"success": true,
-			"message": "تم تحديث صلاحيات المخازن للمستخدم بنجاح",
-		})
+		finishAccount(w, tx, req.UserID, "تم تحديث صلاحيات المخازن بنجاح")
 	}
+}
+
+func saveWarehouses(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id int, ids []int) bool {
+	if len(ids) > 1000 {
+		saleJSONError(w, 400, "عدد المخازن غير صالح")
+		return false
+	}
+	for _, wh := range ids {
+		if wh <= 0 || !hasWarehouseAccess(r, wh) {
+			forbidWarehouse(w)
+			return false
+		}
+	}
+
+	// 1. مسح الصلاحيات القديمة لهذا المستخدم
+	_, err := tx.Exec("DELETE FROM UserWarehouses WHERE user_id = @p1", id)
+	if err != nil {
+		http.Error(w, "فشل في تحديث الصلاحيات القديمة", http.StatusInternalServerError)
+		return false
+	}
+
+	// 2. إضافة الصلاحيات الجديدة المحددة
+	if len(ids) > 0 {
+		insertStmt, err := tx.Prepare("INSERT INTO UserWarehouses (user_id, warehouse_id) VALUES (@p1, @p2)")
+		if err != nil {
+			http.Error(w, "فشل في تجهيز استعلام الحفظ", http.StatusInternalServerError)
+			return false
+		}
+		defer insertStmt.Close()
+
+		for _, whID := range ids {
+			_, err = insertStmt.Exec(id, whID)
+			if err != nil {
+				http.Error(w, "فشل في حفظ المخزن المصرح: "+strconv.Itoa(whID), http.StatusInternalServerError)
+				return false
+			}
+		}
+	}
+
+	return true
 }

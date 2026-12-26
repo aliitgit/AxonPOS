@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"casher/config"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -20,6 +21,9 @@ func backup(ctx context.Context, conn *sql.Conn, dir, version string) (string, e
 	}
 	if dir == "" {
 		dir = serverDir
+	}
+	if !config.BackupPath(dir, true) {
+		return "", fmt.Errorf("invalid backup directory")
 	}
 	sep := "\\"
 	if strings.HasPrefix(dir, "/") {

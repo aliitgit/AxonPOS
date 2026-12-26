@@ -1,10 +1,11 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
+	"strings"
 
 	"casher/services"
 )
@@ -16,7 +17,7 @@ func writeAuthJSON(w http.ResponseWriter, status int, payload map[string]interfa
 	json.NewEncoder(w).Encode(payload)
 }
 
-func LoginHandler(w http.ResponseWriter, r *http.Request) {
+func LoginHandler(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeAuthJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{
 			"success": false, "message": "Method not allowed",
@@ -33,7 +34,11 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// استدعاء دالة المصادقة (ترجع التوكن + بيانات المستخدم)
-	result, err := services.AuthenticateUser(req)
+	if len(req.Password) > 72 || len(req.Password) == 0 || len(req.Username) > 200 || strings.TrimSpace(req.Username) == "" {
+		writeAuthJSON(w, 401, map[string]any{"success": false, "message": services.ErrInvalidCredentials.Error()})
+		return
+	}
+	result, err := services.AuthenticateUser(r.Context(), db, req)
 	if err != nil {
 		status := http.StatusInternalServerError
 		message := "حدث خطأ داخلي، يرجى المحاولة لاحقاً"
@@ -41,10 +46,6 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, services.ErrInvalidCredentials):
 			status, message = http.StatusUnauthorized, err.Error()
-		case errors.Is(err, services.ErrAccountDisabled):
-			status, message = http.StatusForbidden, err.Error()
-		default:
-			log.Printf("login error: %v", err)
 		}
 
 		writeAuthJSON(w, status, map[string]interface{}{"success": false, "message": message})

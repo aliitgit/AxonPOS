@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { apiRequest, UNAUTHORIZED_EVENT } from './api/client';
+import { getToken, getStoredUser, setStoredUser, clearStoredUser } from './api/session';
+import { logout } from './api/authService';
 import Login from './pages/login/login';
 import Home from './pages/home/home'; // 👈 استدعاء صفحة الهوم المنفصلة
 
 import SetupPage from './pages/setup/SetupPage';
 import { UpdateProvider } from './updates/UpdateProvider';
-import LicenseGate from './licensing/LicenseGate';
 import DatabaseGate from './updates/DatabaseGate';
 
 export default function App() {
@@ -13,7 +15,7 @@ export default function App() {
   return (
     <UpdateProvider>
       <DatabaseGate>
-        {(ready) => <LicenseGate ready={ready}><AuthFlow /></LicenseGate>}
+        <AuthFlow />
       </DatabaseGate>
     </UpdateProvider>
   );
@@ -21,14 +23,28 @@ export default function App() {
 
 function AuthFlow() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(getToken()));
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
+    localStorage.removeItem('token');
+    localStorage.removeItem('userRole');
+    let active = true;
+    const reset = () => setIsAuthenticated(false);
+    window.addEventListener(UNAUTHORIZED_EVENT, reset);
+    const token = getToken();
     if (token) {
-      setIsAuthenticated(true);
+      apiRequest('/api/me').then(({ user }) => {
+        if (!active || getToken() !== token || !user) return;
+        setStoredUser({ ...getStoredUser(), ...user });
+        setIsAuthenticated(true);
+      }).catch(() => {
+        if (active && getToken() === token) clearStoredUser();
+      }).finally(() => { if (active) setLoading(false); });
     }
-    setLoading(false);
+    return () => {
+      active = false;
+      window.removeEventListener(UNAUTHORIZED_EVENT, reset);
+    };
   }, []);
 
   if (loading) {
@@ -43,7 +59,7 @@ function AuthFlow() {
   if (!isAuthenticated) {
     return (
       <Login 
-        onLoginSuccess={(user) => {
+        onLoginSuccess={() => {
           setIsAuthenticated(true);
         }} 
       />
@@ -54,8 +70,7 @@ function AuthFlow() {
   return (
     <Home 
       onLogout={() => {
-        localStorage.removeItem('token');
-        localStorage.removeItem('userRole');
+        void logout();
         setIsAuthenticated(false);
       }} 
     />

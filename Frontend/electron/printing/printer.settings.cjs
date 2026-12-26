@@ -17,7 +17,10 @@ function normalizeA4(value) {
 function readSettings(file) {
   const empty = () => ({ schemaVersion: 1, a4: null, receipt: null, label: null });
   let raw;
-  try { raw = fs.readFileSync(file, 'utf8'); }
+  try {
+    require('../core/files.cjs').regularFile(file, 1024 * 1024);
+    raw = fs.readFileSync(file, 'utf8');
+  }
   catch (err) { if (err.code === 'ENOENT') return empty(); throw err; }
   let data;
   try { data = JSON.parse(raw); }

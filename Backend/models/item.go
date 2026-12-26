@@ -2,6 +2,7 @@ package models
 
 // Item يمثل المادة الأساسية في النظام
 type Item struct {
+	Notes         *string         `json:"notes"`
 	ID            int             `json:"id"`
 	Name          string          `json:"name"`
 	Code          string          `json:"code"`
@@ -32,7 +33,7 @@ type ItemCode struct {
 type ItemPackaging struct {
 	ID              int      `json:"id"`
 	ItemID          int      `json:"item_id"`
-	TierLevel       int      `json:"tier_level"`          // 1: الكبرى، 2: الوسطى، 3: الصغرى
+	TierLevel       int      `json:"tier_level"` // 1: الكبرى، 2: الوسطى، 3: الصغرى
 	UnitID          int      `json:"unit_id"`
 	UnitName        string   `json:"unit_name,omitempty"` // كرتون، باكيت، قطعة...
 	Factor          float64  `json:"factor"`              // مطلق: عدد القطع الصغرى في هذه التعبئة (كرتون=144، باكيت=12، قطعة=1)
@@ -51,6 +52,7 @@ type ItemPackaging struct {
 
 // CreateItemRequest هيكل البيانات القادمة من الـ Frontend عند إضافة أو تعديل مادة
 type CreateItemRequest struct {
+	Notes       *string        `json:"notes"`
 	Name        string         `json:"name"`
 	Code        string         `json:"code"`
 	CategoryID  *int           `json:"category_id"`

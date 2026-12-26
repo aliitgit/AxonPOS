@@ -1,12 +1,11 @@
 const { spawn } = require('node:child_process');
-const { createWriteStream } = require('node:fs');
+const { logStream, fileDigest } = require('./files.cjs');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
 
 const prefix = 'AXON_MIGRATION=';
 const stages = new Set([
   'checking',
-  'waiting-for-license',
   'waiting-for-lock',
   'waiting-for-admin',
   'backup',
@@ -46,7 +45,7 @@ function parse(line) {
   };
 }
 
-function createBackend({ binary, envFile, logs, version, publish, spawnChild = spawn }) {
+function createBackend({ binary, envFile, desktopToken, expectedDigest, logs, version, publish, spawnChild = spawn }) {
   const initial = {
     status: 'checking',
     connected: false,
@@ -56,6 +55,7 @@ function createBackend({ binary, envFile, logs, version, publish, spawnChild = s
     current: '',
     code: '',
   };
+  let database, noAdmin;
   let instance,
     url = null,
     state = { ...initial, version };
@@ -68,11 +68,19 @@ function createBackend({ binary, envFile, logs, version, publish, spawnChild = s
   function start() {
     if (instance) return;
     url = null;
+    database = undefined;
+    noAdmin = false;
     send(initial);
     let child;
     try {
+      if (expectedDigest && fileDigest(binary) !== expectedDigest) throw new Error('Backend integrity check failed');
+      const env = { ...process.env, AXON_DESKTOP_TOKEN: desktopToken, PORT: '0' };
+      for (const name of Object.keys(env)) {
+        if (/^(GH_TOKEN|GITHUB_TOKEN|GITHUB_RELEASE_TOKEN|(?:WIN_)?CSC_.*|JWT_SECRET)$/i.test(name)) delete env[name];
+      }
       child = spawnChild(binary, ['--electron', '--env-file', envFile], {
         cwd: path.dirname(binary),
+        env,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -80,7 +88,7 @@ function createBackend({ binary, envFile, logs, version, publish, spawnChild = s
       send({ ...initial, status: 'failed', code: 'service' });
       return;
     }
-    const log = createWriteStream(path.join(logs, 'backend.log'), { flags: 'a' });
+    const log = logStream(() => path.join(typeof logs === 'function' ? logs() : logs, 'backend.log'));
     log.on('error', (e) => console.error('Backend log:', e.code));
     child.stderr.pipe(log, { end: false });
     child.stdin.on('error', () => {});
@@ -92,6 +100,19 @@ function createBackend({ binary, envFile, logs, version, publish, spawnChild = s
     const lines = createInterface({ input: child.stdout });
     lines.on('line', (line) => {
       if (instance !== current || current.stopping || failure || url) return;
+      if (line === 'AXON_NO_ADMIN') {
+        noAdmin = true;
+        return;
+      }
+      if (line.startsWith('AXON_DATABASE=')) {
+        try {
+          const data = JSON.parse(line.slice(14));
+          const fields = ['server', 'database', 'auth', 'port', 'tls'];
+          if (fields.every(key => typeof data[key] === 'string' && data[key].length <= 256))
+            database = Object.fromEntries(fields.map(key => [key, data[key]]));
+        } catch { /* Never echo unknown backend output. */ }
+        return;
+      }
       const next = parse(line);
       if (next) {
         checked = next.status === 'completed';
@@ -131,7 +152,7 @@ function createBackend({ binary, envFile, logs, version, publish, spawnChild = s
   return {
     start,
     stop,
-    snapshot: () => state,
+    snapshot: () => database ? { ...state, database, noAdmin } : state,
     url: () => url,
     busy: () => !!instance && !url,
     retry: () => {

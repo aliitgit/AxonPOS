@@ -607,7 +607,7 @@ export default function SettingsPage() {
           const res = unwrap(await updateSystemAppearance(appearance));
           if (!res?.success) throw new Error(res?.message || 'تعذر حفظ المظهر.');
           setInitialForm((previous) => ({ ...previous, ...appearance }));
-          updateAppearance(appearance);
+          updateAppearance(appearance, 'edited');
         }
         if (themeChanged) toggleTheme(pendingThemeKey);
         setPendingThemeKey(null);
@@ -651,6 +651,7 @@ export default function SettingsPage() {
         },
         backup_path: form.backup_path.trim(),
         backup_settings: {
+          ...form.backup_settings,
           auto_backup: Boolean(form.backup_settings.auto_backup),
           interval_hours: Math.max(1, Number(form.backup_settings.interval_hours) || 24),
           keep_last: Math.max(1, Number(form.backup_settings.keep_last) || 10),
@@ -670,7 +671,7 @@ export default function SettingsPage() {
       const saved = res?.settings ? settingsToForm(res.settings) : { ...form, ...payload };
       setForm(saved);
       setInitialForm(saved);
-      updateAppearance(saved);
+      updateAppearance(saved, dirtyByTab.appearance ? 'edited' : 'shared');
       if (themeChanged) toggleTheme(pendingThemeKey);
       setPendingThemeKey(null);
 
@@ -1030,6 +1031,10 @@ export default function SettingsPage() {
             onChange={(v) => updateBackupField('auto_backup', v)}
             label="تفعيل النسخ الاحتياطي التلقائي"
           />
+          {form.backup_settings.start_time && <Field label="وقت بدء النسخ بتوقيت خادم البيانات">
+            <input className={inputCls} type="time" value={form.backup_settings.start_time}
+              onChange={e => updateBackupField('start_time', e.target.value)} />
+          </Field>}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="التكرار (بالساعات)">
               <input
